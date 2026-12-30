@@ -1,4 +1,4 @@
-// Proof-of-load probe: a dinput8.dll proxy that only reads game memory and logs.
+// Experimental Sanctum bridge, loaded as a forwarding dinput8.dll proxy.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <unknwn.h>
@@ -7,6 +7,9 @@
 #include <string.h>
 #include <string>
 #include <vector>
+#include <fstream>
+#include <sstream>
+#include <map>
 
 #pragma comment(lib, "user32.lib")
 
@@ -36,6 +39,17 @@ bool Read(const void* source, void* target, size_t size) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+
+}
+
+bool Write(void* target, const void* source, size_t size) {
+    __try {
+        memcpy(target, source, size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Log("ERROR: game memory write failed");
+        return false;
+    }
 }
 
 template <typename T>
@@ -54,6 +68,17 @@ struct Array {
 Array* g_names;
 Array* g_objects;
 size_t g_nameText, g_index, g_name, g_class, g_outer;
+std::wstring g_bridgeRoot, g_session;
+bool g_submissionsBlocked;
+bool g_bridgeFailed;
+
+void Event(const std::string& map, int wave, float difficulty) {
+    if (g_session.empty() || !g_submissionsBlocked) return;
+    FILE* file = _wfsopen((g_session + L"\\events.txt").c_str(), L"a", _SH_DENYNO);
+    if (!file) { Log("ERROR: could not append bridge event"); return; }
+    fprintf(file, "%s %d %d\n", map.c_str(), wave, static_cast<int>(difficulty));
+    fclose(file);
+}
 
 std::string NameAt(int index) {
     Array names = Get<Array>(g_names);
@@ -286,11 +311,8 @@ bool KeyPressed(int key) {
 }
 
 template <typename T>
-void Put(char* object, size_t offset, T value) {
-    __try {
-        memcpy(object + offset, &value, sizeof(T));
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
+bool Put(char* object, size_t offset, T value) {
+    return Write(object + offset, &value, sizeof(T));
 }
 
 // Only fixed-wave runs: endless mode (no wave count) posts leaderboard scores.
@@ -347,12 +369,183 @@ void Report(const std::vector<Run>& previous, const std::vector<Run>& current) {
             Log("run: map=%s wave=%d of %d life=%d difficulty=%g ended=%d", map.c_str(), run.wave, run.waves,
                 run.life, run.difficulty, run.ended);
         if (!before || run.life <= 0) continue;
-        if (before->wave >= 0 && run.wave == before->wave + 1)
+        if (before->wave >= 0 && run.wave == before->wave + 1) {
             Log("EVENT wave-cleared map=%s wave=%d difficulty=%g", map.c_str(), run.wave, run.difficulty);
+            Event(map, run.wave, run.difficulty);
+        }
         if (!before->ended && run.ended && run.waves > 0 && run.wave == run.waves - 1) {
             Log("EVENT wave-cleared map=%s wave=%d difficulty=%g", map.c_str(), run.waves, run.difficulty);
             Log("EVENT map-complete map=%s difficulty=%g", map.c_str(), run.difficulty);
+            Event(map, run.waves, run.difficulty);
+            Event(map, 0, run.difficulty);
         }
+    }
+}
+
+// UnrealScript Return + Nothing + EndOfScript: make the two stat writers no-ops.
+// Require the same uniquely identified Script TArray layout on both UFunctions.
+bool BlockSubmissions() {
+    char* functions[2] = {};
+    for (int i = 0; i < Get<Array>(g_objects).num; ++i) {
+        char* object = ObjectAt(i);
+        if (!object || NameOf(ClassOf(object)) != "Function") continue;
+        const std::string name = NameOf(object);
+        const std::string owner = NameOf(Get<char*>(object, g_outer));
+        if (name == "ClientWriteLeaderboardStats" && owner == "SanctumPlayerController") functions[0] = object;
+        if (name == "FlushAllStats" && owner == "SanctumAchievements") functions[1] = object;
+    }
+    if (!functions[0] || !functions[1]) return false;
+    size_t scriptOffset = 0;
+    for (size_t at = 0x38; at <= 0x100; at += 4) {
+        bool valid = true;
+        for (char* function : functions) {
+            Array script = Get<Array>(function, at);
+            if (script.num < 16 || script.num > 10000 || script.max < script.num ||
+                Get<unsigned char>(script.data, script.num - 1) != 0x53) { valid = false; break; }
+        }
+        if (valid) {
+            if (scriptOffset) return false;
+            scriptOffset = at;
+        }
+    }
+    if (!scriptOffset) return false;
+    const unsigned char code[] = {0x04, 0x0b, 0x53};
+    for (char* function : functions) {
+        Array script = Get<Array>(function, scriptOffset);
+        // Script is a writable byte array, not machine code.
+        if (!Write(script.data, code, sizeof(code))) return false;
+        unsigned char actual[3];
+        if (!Read(script.data, actual, sizeof(actual)) || memcmp(actual, code, sizeof(code))) return false;
+    }
+    Log("Leaderboard and achievement stat writers disabled (Script offset=0x%zx)", scriptOffset);
+    return true;
+}
+
+size_t PropertyOffset(const std::string& owner, const std::string& name, size_t offsetField) {
+    for (int i = 0; i < Get<Array>(g_objects).num; ++i) {
+        char* object = ObjectAt(i);
+        if (NameOf(object) == name && NameOf(Get<char*>(object, g_outer)) == owner)
+            return Get<int>(object, offsetField);
+    }
+    return 0;
+}
+
+struct Config {
+    int maps[16], guns[6], towers[16], money, health;
+};
+std::string Snapshot();
+int g_moneyApplied, g_healthApplied;
+
+bool Configuration(Config& config) {
+    if (g_bridgeFailed) return false;
+    std::ifstream active(g_bridgeRoot + L"\\active.txt");
+    std::string token;
+    if (!(active >> token) || token.size() != 64 ||
+        token.find_first_not_of("0123456789abcdef") != std::string::npos) return false;
+    std::wstring session = g_bridgeRoot + L"\\" + std::wstring(token.begin(), token.end());
+    std::ifstream file(session + L"\\state.txt");
+    int version;
+    if (!file) return false;
+    bool valid = bool(file >> version) && version == 1;
+    for (int& value : config.maps) valid = bool(file >> value) && value >= 0 && value <= 4 && valid;
+    for (int& value : config.guns) valid = bool(file >> value) && value >= 0 && value <= 6 && valid;
+    for (int& value : config.towers) valid = bool(file >> value) && value >= 0 && value <= 6 && valid;
+    valid = bool(file >> config.money >> config.health) && valid;
+    if (!valid) {
+        Log("ERROR: invalid AP configuration; bridge disabled");
+        g_bridgeFailed = true;
+        g_session.clear();
+        return false;
+    }
+    if (session != g_session) {
+        // Switch slots only in the menu, never retroactively report a running map.
+        if (!Snapshot().empty() && Snapshot().find("PlayerController") != std::string::npos) return false;
+        g_session = session;
+        g_moneyApplied = g_healthApplied = 0;
+        std::ifstream applied(session + L"\\applied.txt");
+        if (!applied && GetFileAttributesW((session + L"\\applied.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
+            Log("ERROR: unreadable filler ledger; bridge disabled");
+            g_bridgeFailed = true; g_session.clear(); return false;
+        }
+        if (applied && !(applied >> g_moneyApplied >> g_healthApplied)) {
+            Log("ERROR: invalid filler ledger; bridge disabled");
+            g_bridgeFailed = true; g_session.clear(); return false;
+        }
+        Log("Activated AP session");
+    }
+    return true;
+}
+
+void ApplyConfiguration(const Fields& fields, const Config& config, const std::vector<Run>& runs) {
+    const size_t weapons = PropertyOffset("SanctumPlayerController", "mWeaponsLocked", fields.offsetField);
+    const size_t towers = PropertyOffset("SanctumPlayerController", "mTowersLocked", fields.offsetField);
+    const size_t levels = PropertyOffset("SanctumController", "mLevelsLocked", fields.offsetField);
+    const size_t chosenGuns = PropertyOffset("SanctumHUDGFxEquipmentSelection", "mWeaponsInt", fields.offsetField);
+    const size_t chosenTowers = PropertyOffset("SanctumHUDGFxEquipmentSelection", "mTowersInt", fields.offsetField);
+    auto locks = [](char* object, size_t at, const int* counts, int size) {
+        if (!at) return;
+        Array array = Get<Array>(object, at);
+        if (array.num != size) return;
+        for (int i = 0; i < size; ++i)
+            Put(reinterpret_cast<char*>(array.data), i * sizeof(int), counts[i] ? 0 : 1);
+    };
+    auto choices = [](char* object, size_t at, const int* counts, int count, int slots) {
+        if (!at) return;
+        Array array = Get<Array>(object, at);
+        if (array.num < slots) return;
+        bool used[16] = {};
+        for (int i = 0; i < slots; ++i) {
+            int index = Get<int>(array.data, i * sizeof(int));
+            if (index < 0 || index >= count || !counts[index] || used[index]) {
+                index = -1;
+                for (int candidate = 0; candidate < count; ++candidate)
+                    if (counts[candidate] && !used[candidate]) { index = candidate; break; }
+                Put(reinterpret_cast<char*>(array.data), i * sizeof(int), index);
+            }
+            if (index >= 0) used[index] = true;
+        }
+    };
+    for (int i = 0; i < Get<Array>(g_objects).num; ++i) {
+        char* object = ObjectAt(i);
+        if (!object || NameOf(object).rfind("Default__", 0) == 0) continue;
+        std::string type = NameOf(ClassOf(object));
+        if (type == "SanctumPlayerController") {
+            locks(object, weapons, config.guns, 6);
+            locks(object, towers, config.towers, 16);
+        }
+        if (type == "SanctumPlayerController" || type == "SanctumMenuController")
+            locks(object, levels, config.maps, 16);
+        if (type == "SanctumHUDGFxEquipmentSelection") {
+            choices(object, chosenGuns, config.guns, 6, 3);
+            choices(object, chosenTowers, config.towers, 16, 8);
+        }
+    }
+    for (const Run& run : runs) {
+        if (run.wave < 0 || run.waves <= 0 || run.ended || run.life <= 0) continue;
+        const int money = config.money - g_moneyApplied;
+        const int health = config.health - g_healthApplied;
+        if (!money && !health) continue;
+        int balance = Get<int>(run.object, fields.money) + money;
+        int life = run.life + health;
+        int maximum = Get<int>(run.object, fields.maxLife);
+        if (life > maximum) life = maximum;
+        // Draft traps do not kill the core by raw writes (that bypasses GameOver).
+        if (!Put(run.object, fields.cheatFlag, Get<unsigned>(run.object, fields.cheatFlag) | fields.cheatMask) ||
+            !Put(run.object, fields.money, balance < 0 ? 0 : balance) ||
+            !Put(run.object, fields.life, life < 1 ? 1 : life)) {
+            Log("ERROR: filler write failed; bridge disabled; preserve session before restarting");
+            g_bridgeFailed = true; g_session.clear(); return;
+        }
+        g_moneyApplied = config.money; g_healthApplied = config.health;
+        std::ofstream ledger(g_session + L"\\applied.txt");
+        ledger << g_moneyApplied << ' ' << g_healthApplied << '\n';
+        ledger.flush();
+        if (!ledger) {
+            Log("ERROR: failed to persist filler ledger; bridge disabled; preserve session before restarting");
+            g_bridgeFailed = true; g_session.clear(); return;
+        }
+        Log("AP filler: money=%d health=%d", money, health);
+        break;
     }
 }
 
@@ -399,6 +592,11 @@ DWORD WINAPI Probe(void*) {
     Log("engine tables found: names=%d objects=%d", Get<Array>(g_names).num, Get<Array>(g_objects).num);
     Log("offsets: nameText=0x%zx index=0x%zx name=0x%zx class=0x%zx outer=0x%zx",
         g_nameText, g_index, g_name, g_class, g_outer);
+    wchar_t appdata[MAX_PATH];
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH))
+        g_bridgeRoot = std::wstring(appdata) + L"\\SanctumAP";
+    g_submissionsBlocked = BlockSubmissions();
+    Log("AP safety gate: %s", g_submissionsBlocked ? "ready" : "FAILED; AP bridge disabled");
 
     Fields fields{};
     bool tracking = false, cheats = false;
@@ -422,11 +620,16 @@ DWORD WINAPI Probe(void*) {
         if (KeyPressed(VK_INSERT)) InterlockedOr(&g_requested, kMoneyCheat);
         if (KeyPressed(VK_HOME)) InterlockedOr(&g_requested, kCoreCheat);
         if (tracking) {
+            Config config{};
+            const bool active = g_submissionsBlocked && Configuration(config);
             std::vector<Run> latest = ReadRuns(fields);
             Report(runs, latest);
             runs.swap(latest);
             const int requested = InterlockedExchange(&g_requested, 0);
-            if (cheats) Cheat(fields, runs, requested, protectedRun);
+            if (cheats && g_submissionsBlocked) {
+                Cheat(fields, runs, requested, protectedRun);
+                if (active) ApplyConfiguration(fields, config, runs);
+            }
         }
         Sleep(250);
     }

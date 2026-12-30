@@ -27,5 +27,18 @@ if ($Test) {
                 'EVENT wave-cleared map=Mine wave=3 difficulty=2',
                 'EVENT map-complete map=Mine difficulty=2'
     if (($events -join '|') -cne ($expected -join '|')) { throw 'Unexpected events.' }
+    & "$root\build\fake_game.exe" --bridge
+    if ($LASTEXITCODE) { throw 'Bridge fake game failed.' }
+    $bridgeLog = Get-Content "$root\build\sanctum_ap.log" -Raw
+    if ($bridgeLog -notmatch 'Activated AP session' -or
+        ([regex]::Matches($bridgeLog, 'AP filler: money=100 health=-3').Count -ne 1)) {
+        throw 'Missing or replayed filler grant.'
+    }
+    & "$root\build\fake_game.exe" --invalid-ledger
+    if ($LASTEXITCODE) { throw 'Invalid-ledger fake game failed.' }
+    $invalidLog = Get-Content "$root\build\sanctum_ap.log" -Raw
+    if ($invalidLog -notmatch 'invalid filler ledger; bridge disabled' -or $invalidLog -match 'AP filler:') {
+        throw 'Invalid filler ledger did not fail closed.'
+    }
     'PASS'
 }

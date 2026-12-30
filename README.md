@@ -2,22 +2,114 @@
 
 Early work on an Archipelago mod for Sanctum (Steam appid 91600, UE3, 32-bit).
 
-## Current stage: reporting clears
+## Current stage: experimental connected draft
 
 `dinput8.dll` is a proxy that the game loads in place of the system DLL. It forwards
-input calls, reads game memory, and writes it only for the testing cheats below. It logs to `sanctum_ap.log` beside
+input calls, reads game memory, and applies AP equipment/map lock arrays and filler
+effects when a companion client activates a session. It logs to `sanctum_ap.log` beside
 itself, including `EVENT wave-cleared` and `EVENT map-complete` lines. A real Bridge
 run recorded waves 1-24 and the win; the fix for wave 25 is tested against a fake
 game but not yet in the real game. Event detection polls game state and is not yet
 proven reliable enough for Archipelago checks.
 
+The APWorld and companion client are in `world\sanctum`. The six base campaign
+maps provide 156 checks. Wave counts were read from each installed map's wave
+spawner, rather than assumed to be 25. The client connects to Archipelago and
+exchanges ASCII state/journals with the native mod in
+`%LOCALAPPDATA%\SanctumAP\<seed-team-slot-hash>`. Preserve these directories:
+`applied.txt` prevents normal reconnect/relaunch replay of filler effects.
+
+### Build, install and test
+
 ```powershell
 .\build.ps1 -Test    # build and run against a fake game
+python .\tools\build-world.py
 ```
 
 - Install (game closed): copy `build\dinput8.dll` to `<Sanctum>\Binaries\Win32\`.
+- Install `release\sanctum.apworld` in `<Archipelago>\custom_worlds`.
+- Run `ArchipelagoLauncherDebug.exe "Sanctum Tests" -- <absolute-report-path>`
+  to test the world/bridge using Archipelago's bundled Python.
 - Remove: delete that `dinput8.dll` (and `sanctum_ap.log`).
 - Use single-player only while installed; the game has VAC enabled.
+
+The supplied `Sanctum.yaml` selects six campaign maps, a one-map goal and 10%
+traps among filler items. `maps_to_win: 0` means all included maps; another
+positive value requests that many distinct map wins. There are no starting-count
+sliders. Generate in an isolated Players/output directory:
+
+```powershell
+ArchipelagoGenerate.exe --player_files_path <test-players> --outputpath <test-output> --spoiler 1
+ArchipelagoServer.exe <generated-archipelago-file> --host 127.0.0.1 --port 38281 --savefile <test-save>
+ArchipelagoLauncherDebug.exe "Sanctum Client" -- --connect 127.0.0.1:38281 --name SanctumTest
+ArchipelagoLauncherDebug.exe "Universal Tracker" -- --connect 127.0.0.1:38281 --name SanctumTest
+```
+
+Universal Tracker reconstructs the exact maps, goal and starting equipment from
+slot data; it does not require copying this YAML into a shared Players directory.
+Launch the game only after the client has connected and written its state, then
+hand playtesting to the human. Do not automate game input while they are using
+their computer.
+
+For a **separate disposable room**, `Sanctum Logic Test` launches the installed
+Slow Release Client with correctly unpacked arguments. This avoids the installed
+Slow Release launcher's headless tuple-argument bug without changing that package:
+
+```powershell
+ArchipelagoLauncherDebug.exe "Sanctum Logic Test" -- --connect 127.0.0.1:38282 --name SanctumTest --time 0.1 --nogui
+```
+
+Never point it at the human playtest room: it sends checks without playing the game.
+The installed Archipelago Launcher GUI currently crashes while constructing a
+KivyMD text-field line of width zero. Headless clients bypass that unrelated GUI
+failure; they still connect and calculate tracker logic, but provide no tracker
+window.
+
+### Validation evidence (2026-12-30)
+
+- Native fake-game cases pass: normal reporting/cheats, AP lock arrays and unique
+  loadout slots with empty sentinels, one-time filler across run restarts, and an
+  invalid-ledger failure that grants nothing.
+- Six packaged-runtime tests pass, including exact Universal Tracker starting
+  state reconstruction, quick/N/all goal options and goal reporting from server
+  checks even when no native event journal exists.
+- Isolated seed 916001 generated 156 checks. Its human slot is `SanctumTest` at
+  `127.0.0.1:38281`; starting equipment is Facility / Shotgun / Penetrator, plus
+  Block and Televator. The game must start Facility on Insane until access copies
+  arrive. Companion and headless UT connected successfully.
+- Separate seed 916002 at port 38282 was exercised by Slow Release: the server
+  received all 156 checks, including six distinct map clears. This validates
+  generated logic and live check/item exchange, **not native game behavior**.
+  A companion connected afterward using an isolated bridge directory, and the
+  server confirmed its quick goal. The disposable clients/server were then stopped.
+- Test-room files and server saves are deliberately ignored by git; do not reset
+  them casually. The human server disables automatic collection/release so a
+  quick goal does not silently consume the remaining playtest.
+
+### First-playtest limitations
+
+- Select the starting map and **Insane** manually. Additional copies of its
+  access item permit Hard, Normal, then Easy. The client rejects checks on locked
+  maps or too-easy difficulties; native lock arrays are experimental, not complete
+  protection against alternate map entry or vanilla menu behavior.
+- Equipment selection replaces disallowed/duplicate slots with unused unlocked
+  equipment, or the game's `-1` empty-slot sentinel. Actual menu/loadout behavior
+  still needs a human test. Code contains 16 towers, while the observed UI showed
+  14; ownership/availability of every tower is not established.
+- Six progressive copies per upgradeable equipment type are a provisional pool.
+  Actual archetype-specific maximum tiers and native upgrade-cap enforcement are
+  **not implemented/verified**. Extra copies currently do not enforce paid tiers.
+- Combat logic is optimistic (map access plus a damaging gun), not a guarantee
+  that every generated progression is realistically completable.
+- Randomized Block explicitly refuses generation until sphere-zero logic exists.
+  Secret/platforming checks and challenge-specific variants are not implemented.
+- Filler effects and their ledger are not one atomic game transaction. A crash
+  between the effect and persistence can replay an effect. Ledger failures disable
+  the bridge and require investigation; do not delete the ledger to recover.
+- Polling is not an engine event hook and can miss short transitions.
+
+Keep the repository private during the first test. After a vaguely successful
+human test, publish it and tag a release as requested; do not label it stable.
 
 ## Testing cheats
 
@@ -28,9 +120,21 @@ In fixed-wave single-player runs:
 
 Both set the game's own cheat flag first. The game code gates achievements and saved
 map progression on that flag, but also contains a leaderboard write for flagged
-runs; no guarantee is established that submissions are blocked. The cheats skip
+runs. The mod makes `SanctumPlayerController.ClientWriteLeaderboardStats` and
+`SanctumAchievements.FlushAllStats` no-ops in memory (UnrealScript Return /
+Nothing / EndOfScript). It requires a uniquely identified Script-array offset
+shared by both functions and verifies the written bytes. The native bridge and
+cheats stay disabled if this safety gate fails. Both patches were verified in
+the live retail process on 2026-12-30 (Script offset 0x54), but actual submission
+blocking across a complete run has not been independently network-tested.
+The cheats skip
 runs with no fixed wave count, but this is not a proven multiplayer or leaderboard
 safety boundary. Use them only in single-player.
+
+That menu-only launch exited with a Windows APPCRASH (`c0000028`, StackHash_0197).
+The user reported Alt-Tab, and an automation close was also attempted around the
+exit; the root cause is not established. Preserve logs and do not blame Alt-Tab
+or claim the new mod is crash-free.
 
 ## Saves
 
@@ -45,7 +149,8 @@ Saves are Steam Cloud files in `<Steam>\userdata\<account>\91600\remote\`
 3. Enforce one map and difficulty lock.
 4. Lock one weapon and one tower (`SanctumPlayerController.mWeaponsLocked` /
    `mTowersLocked`, plus the default loadout).
-5. Connector client and APWorld.
+5. ~~Connector client and APWorld draft.~~ Finish in-game enforcement and test a
+   real connected wave/win before claiming a playable randomizer.
 
 ## Design notes
 

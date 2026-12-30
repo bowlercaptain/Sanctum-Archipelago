@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <fstream>
+#include <string>
 
 struct Entry { int flags[2]; int index; void* next; char text[48]; };
 struct Object {
@@ -19,17 +21,26 @@ static Entry entries[kNames];
 static Entry* namePointers[kNames];
 static Object objects[kObjects];
 static Object* objectPointers[kObjects];
+static unsigned char scripts[2][32];
+static int gunLocks[6], towerLocks[16], mapLocks[16];
+static int chosenGuns[3] = {0, 1, 2};
+static int chosenTowers[8] = {0, 1, 5, 6, 7, 8, 9, 10};
 
 // Exported so the optimizer cannot discard the tables.
 extern "C" __declspec(dllexport) Array GNames = {namePointers, kNames, kNames};
 extern "C" __declspec(dllexport) Array GObjects = {objectPointers, kObjects, kObjects};
 
-int main() {
+int main(int argc, char** argv) {
+    const bool bridge = argc > 1;
+    const bool invalidLedger = bridge && strcmp(argv[1], "--invalid-ledger") == 0;
     const char* known[] = {"None", "ByteProperty", "Class", "Package", "Core", "Mine",
                            "SanctumPlayerController", "Thing", "SanctumGameReplicationInfo", "FloatProperty",
                            "Vector", "X", "Y", "Z", "mWaveData", "mLife", "mNumberOfFixedWaves",
                            "mDifficulty", "mClearTime", "mMaxLife", "mPlayerSlots", "PlayerSlot", "Rubel",
-                           "BoolProperty", "mGameStarted", "mTurbo", "mCheatDetected"};
+                           "BoolProperty", "mGameStarted", "mTurbo", "mCheatDetected", "Function",
+                           "SanctumAchievements", "ClientWriteLeaderboardStats", "FlushAllStats",
+                           "mWeaponsLocked", "mTowersLocked", "SanctumController", "mLevelsLocked",
+                           "SanctumHUDGFxEquipmentSelection", "mWeaponsInt", "mTowersInt"};
     constexpr int kKnown = sizeof(known) / sizeof(known[0]);
     for (int i = 0; i < kNames; ++i) {
         strcpy_s(entries[i].text, i < kKnown ? known[i] : "Filler");
@@ -91,6 +102,53 @@ int main() {
     unsigned* flags = reinterpret_cast<unsigned*>(wave + 8);
     *maxLife = 20;
     *money = 300;
+    set(24, 27, 0, &objects[2]);  // Function class
+    set(25, 28, 0, &objects[2]);  // SanctumAchievements class
+    for (int i = 0; i < 2; ++i) {
+        set(26 + i, 29 + i, 24, &objects[i ? 25 : 3]);
+        scripts[i][0] = 0x0f; scripts[i][31] = 0x53;
+        Array script = {scripts[i], 32, 32};
+        memcpy(objects[26 + i].values + 36, &script, sizeof(script));
+    }
+    set(28, 31, 0, &objects[3]); objects[28].propertyOffset = offsetof(Object, values);
+    set(29, 32, 0, &objects[3]); objects[29].propertyOffset = offsetof(Object, values) + 12;
+    set(30, 33, 0, &objects[2]);
+    set(31, 34, 0, &objects[30]); objects[31].propertyOffset = offsetof(Object, values) + 24;
+    set(32, 35, 0, &objects[2]);
+    for (int i = 0; i < 2; ++i) {
+        set(33 + i, 36 + i, 0, &objects[32]);
+        objects[33 + i].propertyOffset = offsetof(Object, values) + i * 12;
+    }
+    Array locked[] = {{gunLocks, 6, 6}, {towerLocks, 16, 16}, {mapLocks, 16, 16}};
+    memcpy(objects[kObjects - 1].values, locked, sizeof(locked));
+    set(kObjects - 3, 35, 32, &objects[4]);
+    Array selected[] = {{chosenGuns, 3, 3}, {chosenTowers, 8, 8}};
+    memcpy(objects[kObjects - 3].values, selected, sizeof(selected));
+    if (bridge) {
+        wchar_t path[MAX_PATH];
+        GetModuleFileNameW(nullptr, path, MAX_PATH);
+        std::wstring local(path);
+        local.erase(local.find_last_of(L'\\') + 1);
+        local += L"fake-local";
+        CreateDirectoryW(local.c_str(), nullptr);
+        SetEnvironmentVariableW(L"LOCALAPPDATA", local.c_str());
+        local += L"\\SanctumAP";
+        CreateDirectoryW(local.c_str(), nullptr);
+        const std::string token(64, 'a');
+        std::ofstream(local + L"\\active.txt") << token;
+        local += L"\\" + std::wstring(token.begin(), token.end());
+        CreateDirectoryW(local.c_str(), nullptr);
+        DeleteFileW((local + L"\\applied.txt").c_str());
+        DeleteFileW((local + L"\\events.txt").c_str());
+        std::ofstream state(local + L"\\state.txt");
+        state << "1 ";
+        for (int i = 0; i < 16; ++i) state << (i == 0 ? "1 " : "0 ");
+        for (int i = 0; i < 6; ++i) state << (i == 2 ? "1 " : "0 ");
+        for (int i = 0; i < 16; ++i) state << (i == 0 || i == 1 || i == 6 ? "1 " : "0 ");
+        state << "100 -3\n";
+        if (invalidLedger) std::ofstream(local + L"\\applied.txt") << "corrupt\n";
+        objectPointers[kObjects - 1] = nullptr;  // menu, before AP slot activation
+    }
 
     HMODULE probe = LoadLibraryW(L"dinput8.dll");
     if (!probe) {
@@ -108,7 +166,19 @@ int main() {
     Sleep(5000);
     auto step = [] { Sleep(700); };
     *wave = 0;  step();
+    if (bridge && !invalidLedger && (*money != 400 || *life != 17 || *flags != 8)) {
+        printf("AP filler grant failed\n"); return 1;
+    }
+    objectPointers[kObjects - 1] = &objects[kObjects - 1];
     *wave = 1;  step();
+    if (bridge && !invalidLedger) {
+        bool valid = gunLocks[2] == 0 && gunLocks[0] == 1 &&
+                     towerLocks[6] == 0 && towerLocks[5] == 1 && mapLocks[0] == 0 && mapLocks[1] == 1 &&
+                     chosenGuns[0] == 2 && chosenGuns[1] == -1 && chosenGuns[2] == -1 &&
+                     chosenTowers[0] == 0 && chosenTowers[1] == 1 && chosenTowers[2] == 6;
+        for (int i = 3; i < 8; ++i) valid = valid && chosenTowers[i] == -1;
+        if (!valid) { printf("AP lock/loadout enforcement failed\n"); return 1; }
+    }
     *wave = 2;  step();
     *clearTime = 50; step();                 // won
     *wave = 0; *clearTime = 0; step();       // restarted
@@ -120,15 +190,19 @@ int main() {
     auto expect = [](bool ok, const char* what) {
         if (!ok) { printf("cheat check failed: %s\n", what); exit(1); }
     };
+    expect(scripts[0][0] == 0x04 && scripts[0][1] == 0x0b &&
+           scripts[1][0] == 0x04 && scripts[1][1] == 0x0b, "stat writers blocked");
     *wave = 0; *life = 20; *clearTime = 0; step();
-    expect(*money == 300 && *flags == 0, "untouched without a request");
+    const int balance = bridge && !invalidLedger ? 400 : 300;
+    expect(*money == balance && *flags == (bridge && !invalidLedger ? 8u : 0u),
+           "filler is not replayed after a restart");
     cheat(3); step();
-    expect(*money == 5300 && *life == 2000 && *flags == 8, "money, core and flag");
+    expect(*money == balance + 5000 && *life == 2000 && *flags == 8, "money, core and flag");
     *life = 5; step();
     expect(*life == 2000, "core refills");
     cheat(2); step();
     expect(*life == 20, "core off");
     wave[2] = 0; *flags = 0; cheat(3); step();
-    expect(*money == 5300 && *life == 20 && *flags == 0, "endless refused");
+    expect(*money == balance + 5000 && *life == 20 && *flags == 0, "endless refused");
     return 0;
 }

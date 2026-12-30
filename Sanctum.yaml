@@ -1,0 +1,15 @@
+name: SanctumTest
+game: Sanctum
+description: First playable Sanctum test room; experimental combat logic.
+Sanctum:
+  included_maps:
+    - Mine
+    - Bridge
+    - Arc
+    - Glade
+    - Complex
+    - Facility
+  maps_to_win: 1
+  trap_percentage: 10
+  randomize_block: false
+  randomize_televator: false
