@@ -1,0 +1,31 @@
+param([switch]$Test)
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+$vcvars = Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio\2022\*\VC\Auxiliary\Build\vcvars32.bat' |
+    Select-Object -First 1
+if (-not $vcvars) { throw 'Visual Studio 2022 C++ build tools not found.' }
+New-Item -ItemType Directory -Force "$root\build" | Out-Null
+
+function Invoke-Cl([string]$arguments) {
+    & $env:ComSpec /c "call `"$($vcvars.FullName)`" >nul && cd /d `"$root\build`" && cl /nologo /W3 /O2 /MT /EHa $arguments"
+    if ($LASTEXITCODE) { throw 'Build failed.' }
+}
+
+Invoke-Cl "/LD `"$root\native\sanctum_ap.cpp`" /Fe:dinput8.dll /link /DEF:`"$root\native\dinput8.def`""
+
+if ($Test) {
+    Invoke-Cl "`"$root\tests\fake_game.cpp`" /Fe:fake_game.exe"
+    Remove-Item "$root\build\sanctum_ap.log" -ErrorAction SilentlyContinue
+    & "$root\build\fake_game.exe"
+    if ($LASTEXITCODE) { throw 'Fake game failed.' }
+    $log = Get-Content "$root\build\sanctum_ap.log" -Raw
+    Write-Output $log
+    if ($log -notmatch '\[SanctumPlayerController in Mine\]') { throw 'Probe did not report the fake map.' }
+    $events = [regex]::Matches($log, 'EVENT [^\r\n]+') | ForEach-Object Value
+    $expected = 'EVENT wave-cleared map=Mine wave=1 difficulty=2',
+                'EVENT wave-cleared map=Mine wave=2 difficulty=2',
+                'EVENT wave-cleared map=Mine wave=3 difficulty=2',
+                'EVENT map-complete map=Mine difficulty=2'
+    if (($events -join '|') -cne ($expected -join '|')) { throw 'Unexpected events.' }
+    'PASS'
+}
