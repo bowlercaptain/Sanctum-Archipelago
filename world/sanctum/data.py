@@ -15,6 +15,12 @@ TOWERS = (
 )
 # Provisional pool size; actual archetype limits and native tier caps need verification.
 TIERS = 6
+# First wave with flying enemies, read from the retail map packages. Maps not listed have none.
+FIRST_AIR_WAVE = {
+    "Bridge": 6, "Arc": 6, "Glade": 6, "Facility": 3, "Aftermath": 4, "Aftershock": 6,
+    "Slums": 5, "Below": 1, "Christmas": 3, "Corporation": 5,
+}
+AIR_TOWERS = ("Scatter Laser", "Violator", "Anti-Air", "Kairos")
 FILLER = {"Money": 100, "Core Repair": 20, "Money Drain": -100, "Core Damage": -10}
 
 ITEMS = {

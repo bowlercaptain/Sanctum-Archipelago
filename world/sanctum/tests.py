@@ -10,7 +10,7 @@ from BaseClasses import CollectionState, MultiWorld
 from NetUtils import ClientStatus
 from .bridge import configuration, event_location
 from .client import SanctumContext
-from .data import LOCATIONS
+from .data import AIR_TOWERS, LOCATIONS
 from .options import SanctumOptions
 
 
@@ -66,6 +66,20 @@ class WorldTests(unittest.TestCase):
                 self.assertEqual(len(starts), 5)
                 self.assertEqual(world.goal, goal or len(world.maps))
                 self.assertEqual(len(world.multiworld.itempool), 156)
+
+    def test_flying_waves_require_an_air_capable_tower(self):
+        world = self.make_world()
+        state = CollectionState(world.multiworld)
+        for name in ("Progressive Facility Access", "Progressive Shotgun Gun", "Progressive Penetrator Tower"):
+            state.collect(world.create_item(name), True)
+        reachable = lambda wave: state.can_reach(f"Facility Wave {wave}", "Location", 1)
+        # Precollected items may already include an air tower, so remove them.
+        for tower in AIR_TOWERS:
+            state.prog_items[1][f"Progressive {tower} Tower"] = 0
+        self.assertTrue(reachable(2))
+        self.assertFalse(reachable(3))
+        state.collect(world.create_item("Progressive Violator Tower"), True)
+        self.assertTrue(reachable(3))
 
     def test_tracker_reconstructs_actual_start_not_new_random_roll(self):
         original = self.make_world(12)

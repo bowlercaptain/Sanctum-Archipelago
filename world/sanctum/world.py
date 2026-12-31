@@ -1,7 +1,7 @@
 from BaseClasses import Item, ItemClassification, Location, Region
 from worlds.AutoWorld import WebWorld, World
 
-from .data import FILLER, GUNS, ITEMS, LOCATIONS, MAPS, TIERS, TOWERS
+from .data import AIR_TOWERS, FILLER, FIRST_AIR_WAVE, GUNS, ITEMS, LOCATIONS, MAPS, TIERS, TOWERS
 from .options import SanctumOptions
 
 
@@ -33,7 +33,9 @@ class SanctumWorld(World):
         self.start_map = slot_data["starting_map"] if slot_data else self.random.choice(self.maps)
         self.start_gun = slot_data["starting_gun"] if slot_data else self.random.choice(
             [gun for gun in GUNS if gun != "Freeze"])
-        self.start_tower = slot_data["starting_tower"] if slot_data else self.random.choice(TOWERS[2:])
+        # A map that opens with flyers would otherwise leave no reachable wave.
+        self.start_tower = slot_data["starting_tower"] if slot_data else self.random.choice(
+            AIR_TOWERS if FIRST_AIR_WAVE.get(self.start_map) == 1 else TOWERS[2:])
         self.starting = [f"Progressive {self.start_map} Access",
                          f"Progressive {self.start_gun} Gun",
                          f"Progressive {self.start_tower} Tower", "Progressive Block Tower"]
@@ -57,9 +59,12 @@ class SanctumWorld(World):
             for wave in range(1, MAPS[name] + 1):
                 location_name = f"{name} Wave {wave}"
                 location = Location(self.player, location_name, LOCATIONS[location_name], region)
-                # Optimistic draft logic: equipment/map-specific requirements need playtesting.
-                location.access_rule = lambda state: any(
-                    state.has(f"Progressive {gun} Gun", self.player) for gun in GUNS if gun != "Freeze")
+                # Optimistic draft logic: a damaging gun, plus an air-capable tower once flyers appear.
+                needs_air = wave >= FIRST_AIR_WAVE.get(name, MAPS[name] + 1)
+                location.access_rule = lambda state, needs_air=needs_air: any(
+                    state.has(f"Progressive {gun} Gun", self.player) for gun in GUNS if gun != "Freeze"
+                ) and (not needs_air or any(
+                    state.has(f"Progressive {tower} Tower", self.player) for tower in AIR_TOWERS))
                 region.locations.append(location)
             location_name = f"{name} Clear"
             clear = Location(self.player, location_name, LOCATIONS[location_name], region)

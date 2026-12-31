@@ -106,8 +106,11 @@ Headless (`--nogui`) clients connect but provide no window.
 - Six progressive copies per upgradeable equipment type are a provisional pool.
   Actual archetype-specific maximum tiers and native upgrade-cap enforcement are
   **not implemented/verified**. Extra copies currently do not enforce paid tiers.
-- Combat logic is optimistic (map access plus a damaging gun), not a guarantee
-  that every generated progression is realistically completable.
+- Combat logic requires map access and a damaging gun. From a map's first flying
+  wave onward it also requires Violator, Scatter Laser, Anti-Air or Kairos, the
+  only towers with an air range. Mine, Complex, Cavern, Invasion, Chasm and
+  TigerHawkins have no flying waves. This is not a guarantee that every generated
+  progression is realistically completable.
 - Randomized Block explicitly refuses generation until sphere-zero logic exists.
   Secret/platforming checks and challenge-specific variants are not implemented.
 - Filler effects and their ledger are not one atomic game transaction. A crash
@@ -169,10 +172,10 @@ Saves are Steam Cloud files in `<Steam>\userdata\<account>\91600\remote\`
   Exclude Freeze (`SanctumWeaponMarker`, not Tesla) from the starting-gun pool;
   it remains a received item. All five other guns are starting candidates.
   Amp Field, Slow Field, and Holo remain starting-tower candidates.
-- Do not build starting-loadout selection around each map's opening ground/air
-  enemy composition. Towers can be ground-only or air-only; a damaging gun avoids
-  relying exclusively on the random tower's targeting. This is a starting policy,
-  not proof that every map, enemy, or third-party difficulty mod is beatable.
+- Starting-loadout selection ignores map enemy composition, with one exception:
+  Below has flyers on wave 1, so starting there grants an air-capable tower (it
+  would otherwise have no reachable wave). Towers can be ground-only or air-only;
+  a damaging gun avoids relying exclusively on the random tower's targeting.
 - The random tower is additional to the default free Block and Televator; neither
   is a candidate for that pick. Their separate randomization options remain off
   by default.
