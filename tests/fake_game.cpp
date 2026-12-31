@@ -109,6 +109,10 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 2; ++i) {
         set(26 + i, 29 + i, 24, &objects[i ? 25 : 3]);
         scripts[i][0] = 0x0f; scripts[i][31] = 0x53;
+        if (!i) {
+            const unsigned char defaultFalse[] = {0x49, 2, 0, 0x28, 0x15, 0x0f};
+            memcpy(scripts[i], defaultFalse, sizeof(defaultFalse));
+        }
         Array script = {scripts[i], 32, 32};
         memcpy(objects[26 + i].values + 36, &script, sizeof(script));
     }
@@ -213,7 +217,7 @@ int main(int argc, char** argv) {
     auto expect = [](bool ok, const char* what) {
         if (!ok) { printf("cheat check failed: %s\n", what); exit(1); }
     };
-    expect(scripts[0][0] == 0x04 && scripts[0][1] == 0x0b &&
+    expect(scripts[0][0] == 0x49 && scripts[0][4] == 0x15 && scripts[0][5] == 0x04 && scripts[0][6] == 0x0b &&
            scripts[1][0] == 0x04 && scripts[1][1] == 0x0b, "stat writers blocked");
     expect(scripts[2][0] == 0x04 && scripts[2][1] == 0x27 && scripts[3][0] == 0x04 && scripts[3][1] == 0x28 &&
            scripts[4][15] == 1, "empty loadout slots allowed");

@@ -411,12 +411,21 @@ bool BlockSubmissions() {
     }
     if (!scriptOffset) return false;
     const unsigned char code[] = {0x04, 0x0b, 0x53};
-    for (char* function : functions) {
-        Array script = Get<Array>(function, scriptOffset);
+    // The leaderboard writer has one optional parameter. The VM runs its default-value
+    // block (0x49, uint16 length, value, 0x15) before the body, so the return goes after it.
+    const Array leaderboard = Get<Array>(functions[0], scriptOffset);
+    const char* bytes = reinterpret_cast<const char*>(leaderboard.data);
+    const size_t prefix = 3 + Get<unsigned short>(bytes + 1);
+    if (Get<unsigned char>(bytes) != 0x49 || prefix + sizeof(code) > static_cast<size_t>(leaderboard.num) ||
+        Get<unsigned char>(bytes + prefix - 1) != 0x15) return false;
+    const size_t skip[2] = {prefix, 0};
+    for (int i = 0; i < 2; ++i) {
+        Array script = Get<Array>(functions[i], scriptOffset);
+        char* body = reinterpret_cast<char*>(script.data) + skip[i];
         // Script is a writable byte array, not machine code.
-        if (!Write(script.data, code, sizeof(code))) return false;
+        if (!Write(body, code, sizeof(code))) return false;
         unsigned char actual[3];
-        if (!Read(script.data, actual, sizeof(actual)) || memcmp(actual, code, sizeof(code))) return false;
+        if (!Read(body, actual, sizeof(actual)) || memcmp(actual, code, sizeof(code))) return false;
     }
     Log("Leaderboard and achievement stat writers disabled (Script offset=0x%zx)", scriptOffset);
     g_scriptOffset = scriptOffset;
