@@ -23,13 +23,17 @@ exchanges ASCII state/journals with the native mod in
 
 ```powershell
 .\build.ps1 -Test    # build and run against a fake game
-python .\tools\build-world.py
+python .\tools\build-world.py         # release: only "Sanctum Client"
+python .\tools\build-world.py --dev   # adds tests and developer Launcher entries
 ```
+
+Both commands write `release\sanctum.apworld`, so rebuild without `--dev` before
+publishing.
 
 - Install (game closed): copy `build\dinput8.dll` to `<Sanctum>\Binaries\Win32\`.
 - Install `release\sanctum.apworld` in `<Archipelago>\custom_worlds`.
 - Run `ArchipelagoLauncherDebug.exe "Sanctum Tests" -- <absolute-report-path>`
-  to test the world/bridge using Archipelago's bundled Python.
+  to test the world/bridge using Archipelago's bundled Python (`--dev` build).
 - Remove: delete that `dinput8.dll` (and `sanctum_ap.log`).
 - Use single-player only while installed; the game has VAC enabled.
 
@@ -51,7 +55,7 @@ Launch the game only after the client has connected and written its state, then
 hand playtesting to the human. Do not automate game input while they are using
 their computer.
 
-For a **separate disposable room**, `Sanctum Logic Test` launches the installed
+For a **separate disposable room**, `Sanctum Logic Test` (`--dev` build) launches the installed
 Slow Release Client with correctly unpacked arguments. This avoids the installed
 Slow Release launcher's headless tuple-argument bug without changing that package:
 
@@ -60,10 +64,9 @@ ArchipelagoLauncherDebug.exe "Sanctum Logic Test" -- --connect 127.0.0.1:38282 -
 ```
 
 Never point it at the human playtest room: it sends checks without playing the game.
-The installed Archipelago Launcher GUI currently crashes while constructing a
-KivyMD text-field line of width zero. Headless clients bypass that unrelated GUI
-failure; they still connect and calculate tracker logic, but provide no tracker
-window.
+The Archipelago Launcher GUI crashed once while constructing a KivyMD text-field
+line of width zero; later GUI launches, including Universal Tracker, worked.
+Headless (`--nogui`) clients connect but provide no window.
 
 ### Validation evidence (2026-12-30)
 
