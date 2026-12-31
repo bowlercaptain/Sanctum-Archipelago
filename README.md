@@ -95,6 +95,10 @@ Headless (`--nogui`) clients connect but provide no window.
   access item permit Hard, Normal, then Easy. The client rejects checks on locked
   maps or too-easy difficulties; native lock arrays are experimental, not complete
   protection against alternate map entry or vanilla menu behavior.
+- The menu offers only Archipelago's maps, regardless of save progress. The mod
+  also disables the game's on-load save check, which would otherwise return such a
+  map to the menu.
+- Empty weapon and tower slots are allowed. Unowned equipment still shows as DLC.
 - Equipment selection replaces disallowed/duplicate slots with unused unlocked
   equipment, or the game's `-1` empty-slot sentinel. Actual menu/loadout behavior
   still needs a human test. Code contains 16 towers, while the observed UI showed

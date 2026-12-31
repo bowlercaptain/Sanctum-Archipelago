@@ -21,8 +21,8 @@ static Entry entries[kNames];
 static Entry* namePointers[kNames];
 static Object objects[kObjects];
 static Object* objectPointers[kObjects];
-static unsigned char scripts[2][32];
-static int gunLocks[6], towerLocks[16], mapLocks[16];
+static unsigned char scripts[6][32];
+static int gunLocks[6], towerLocks[16], mapUnlocked[16];
 static int chosenGuns[3] = {0, 1, 2};
 static int chosenTowers[8] = {0, 1, 5, 6, 7, 8, 9, 10};
 
@@ -39,8 +39,10 @@ int main(int argc, char** argv) {
                            "mDifficulty", "mClearTime", "mMaxLife", "mPlayerSlots", "PlayerSlot", "Rubel",
                            "BoolProperty", "mGameStarted", "mTurbo", "mCheatDetected", "Function",
                            "SanctumAchievements", "ClientWriteLeaderboardStats", "FlushAllStats",
-                           "mWeaponsLocked", "mTowersLocked", "SanctumController", "mLevelsLocked",
-                           "SanctumHUDGFxEquipmentSelection", "mWeaponsInt", "mTowersInt"};
+                           "mWeaponsLocked", "mTowersLocked", "SanctumMainMenu", "mLevelUnlockedArray",
+                           "SanctumHUDGFxEquipmentSelection", "mWeaponsInt", "mTowersInt",
+                           "FilledAllSlots", "DisableEQAccept", "Tick", "AwaitingData",
+                           "Login", "SanctumGameInfoNormal"};
     constexpr int kKnown = sizeof(known) / sizeof(known[0]);
     for (int i = 0; i < kNames; ++i) {
         strcpy_s(entries[i].text, i < kKnown ? known[i] : "Filler");
@@ -119,8 +121,29 @@ int main(int argc, char** argv) {
         set(33 + i, 36 + i, 0, &objects[32]);
         objects[33 + i].propertyOffset = offsetof(Object, values) + i * 12;
     }
-    Array locked[] = {{gunLocks, 6, 6}, {towerLocks, 16, 16}, {mapLocks, 16, 16}};
+    Array locked[] = {{gunLocks, 6, 6}, {towerLocks, 16, 16}};
     memcpy(objects[kObjects - 1].values, locked, sizeof(locked));
+    set(kObjects - 4, 7, 30, &objects[4]);  // main menu instance
+    Array unlockedMaps = {mapUnlocked, 16, 16};
+    memcpy(objects[kObjects - 4].values + 24, &unlockedMaps, sizeof(unlockedMaps));
+    set(35, 41, 0, &objects[32]);  // AwaitingData state
+    set(36, 38, 24, &objects[32]);
+    set(37, 39, 24, &objects[32]);
+    set(38, 40, 24, &objects[35]);
+    for (int i = 2; i < 5; ++i) {
+        scripts[i][0] = 0x0f; scripts[i][31] = 0x53;
+        Array script = {scripts[i], 32, 32};
+        memcpy(objects[34 + i].values + 36, &script, sizeof(script));
+    }
+    const unsigned char threeWeapons[] = {0x99, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 0x2c, 3, 0x16};
+    memcpy(scripts[4] + 4, threeWeapons, sizeof(threeWeapons));
+    set(39, 43, 0, &objects[2]);  // SanctumGameInfoNormal class
+    set(40, 42, 24, &objects[39]);
+    scripts[5][0] = 0x1f; scripts[5][31] = 0x53;
+    strcpy_s(reinterpret_cast<char*>(scripts[5] + 1), 30, "open SanctumFrontEnd_Blue?x");
+    Array login = {scripts[5], 32, 32};
+    memcpy(objects[40].values + 36, &login, sizeof(login));
+    for (int& value : mapUnlocked) value = 1;  // the save's own campaign progress
     set(kObjects - 3, 35, 32, &objects[4]);
     Array selected[] = {{chosenGuns, 3, 3}, {chosenTowers, 8, 8}};
     memcpy(objects[kObjects - 3].values, selected, sizeof(selected));
@@ -173,7 +196,7 @@ int main(int argc, char** argv) {
     *wave = 1;  step();
     if (bridge && !invalidLedger) {
         bool valid = gunLocks[2] == 0 && gunLocks[0] == 1 &&
-                     towerLocks[6] == 0 && towerLocks[5] == 1 && mapLocks[0] == 0 && mapLocks[1] == 1 &&
+                     towerLocks[6] == 0 && towerLocks[5] == 1 && mapUnlocked[0] == 1 && mapUnlocked[1] == 0 &&
                      chosenGuns[0] == 2 && chosenGuns[1] == -1 && chosenGuns[2] == -1 &&
                      chosenTowers[0] == 0 && chosenTowers[1] == 1 && chosenTowers[2] == 6;
         for (int i = 3; i < 8; ++i) valid = valid && chosenTowers[i] == -1;
@@ -192,6 +215,10 @@ int main(int argc, char** argv) {
     };
     expect(scripts[0][0] == 0x04 && scripts[0][1] == 0x0b &&
            scripts[1][0] == 0x04 && scripts[1][1] == 0x0b, "stat writers blocked");
+    expect(scripts[2][0] == 0x04 && scripts[2][1] == 0x27 && scripts[3][0] == 0x04 && scripts[3][1] == 0x28 &&
+           scripts[4][15] == 1, "empty loadout slots allowed");
+    expect(scripts[5][0] == 0x1f && scripts[5][1] == ' ' && scripts[5][27] == ' ' && scripts[5][28] == 0 &&
+           scripts[5][31] == 0x53, "save map lock disabled");
     *wave = 0; *life = 20; *clearTime = 0; step();
     const int balance = bridge && !invalidLedger ? 400 : 300;
     expect(*money == balance && *flags == (bridge && !invalidLedger ? 8u : 0u),

@@ -71,6 +71,7 @@ size_t g_nameText, g_index, g_name, g_class, g_outer;
 std::wstring g_bridgeRoot, g_session;
 bool g_submissionsBlocked;
 bool g_bridgeFailed;
+size_t g_scriptOffset;
 
 void Event(const std::string& map, int wave, float difficulty) {
     if (g_session.empty() || !g_submissionsBlocked) return;
@@ -418,7 +419,70 @@ bool BlockSubmissions() {
         if (!Read(script.data, actual, sizeof(actual)) || memcmp(actual, code, sizeof(code))) return false;
     }
     Log("Leaderboard and achievement stat writers disabled (Script offset=0x%zx)", scriptOffset);
+    g_scriptOffset = scriptOffset;
     return true;
+}
+
+Array FunctionScript(const std::string& name, const std::string& owner) {
+    for (int i = 0; i < Get<Array>(g_objects).num; ++i) {
+        char* object = ObjectAt(i);
+        if (!object || NameOf(object) != name || NameOf(ClassOf(object)) != "Function" ||
+            NameOf(Get<char*>(object, g_outer)) != owner) continue;
+        Array script = Get<Array>(object, g_scriptOffset);
+        if (script.num >= 3 && script.num <= 10000 &&
+            Get<unsigned char>(script.data, script.num - 1) == 0x53) return script;
+    }
+    return {};
+}
+
+// The HUD waits for three spawned weapons before a match starts; lower that to one.
+bool AllowFewerWeapons() {
+    Array script = FunctionScript("Tick", "AwaitingData");
+    std::vector<unsigned char> code(script.num);
+    if (!script.num || !Read(script.data, code.data(), code.size())) return false;
+    size_t found = 0, matches = 0;
+    // numWeapons >= 3: GreaterEqual_IntInt, local variable (8-byte reference), byte constant, end of parameters.
+    for (size_t at = 0; at + 13 <= code.size(); ++at)
+        if (code[at] == 0x99 && code[at + 1] == 0x00 && code[at + 10] == 0x2c && code[at + 11] == 3 &&
+            code[at + 12] == 0x16) {
+            found = at + 11;
+            ++matches;
+        }
+    if (matches != 1) Log("HUD weapon count check: expected 1 match, found %zu", matches);
+    const unsigned char one = 1;
+    return matches == 1 && Write(reinterpret_cast<char*>(script.data) + found, &one, 1);
+}
+
+// Loading a map re-checks the save's campaign progress and returns to the menu.
+// Blank that one command; the menu already only offers Archipelago's maps.
+void AllowLockedMaps() {
+    Array script = FunctionScript("Login", "SanctumGameInfoNormal");
+    std::string code(script.num, '\0');
+    if (script.num && Read(script.data, &code[0], code.size())) {
+        const size_t at = code.find("open SanctumFrontEnd_Blue");
+        if (at != std::string::npos && code.find("open SanctumFrontEnd_Blue", at + 1) == std::string::npos) {
+            const size_t end = code.find('\0', at);
+            const std::string blank(end == std::string::npos ? 0 : end - at, ' ');
+            if (!blank.empty() && Write(reinterpret_cast<char*>(script.data) + at, blank.data(), blank.size())) {
+                Log("Archipelago maps can load without save progress");
+                return;
+            }
+        }
+    }
+    Log("ERROR: could not disable the save's map lock; locked maps will return to the menu");
+}
+
+// Replace the loadout screen's "every slot must be filled" checks with constants.
+void AllowEmptySlots() {
+    Array filled = FunctionScript("FilledAllSlots", "SanctumHUDGFxEquipmentSelection");
+    Array disabled = FunctionScript("DisableEQAccept", "SanctumHUDGFxEquipmentSelection");
+    if (!filled.num || !disabled.num || !AllowFewerWeapons()) {
+        Log("ERROR: could not allow empty loadout slots; every slot must be filled");
+        return;
+    }
+    const unsigned char returnTrue[] = {0x04, 0x27, 0x53}, returnFalse[] = {0x04, 0x28, 0x53};
+    if (Write(filled.data, returnTrue, 3) && Write(disabled.data, returnFalse, 3))
+        Log("Empty loadout slots allowed");
 }
 
 size_t PropertyOffset(const std::string& owner, const std::string& name, size_t offsetField) {
@@ -479,7 +543,8 @@ bool Configuration(Config& config) {
 void ApplyConfiguration(const Fields& fields, const Config& config, const std::vector<Run>& runs) {
     const size_t weapons = PropertyOffset("SanctumPlayerController", "mWeaponsLocked", fields.offsetField);
     const size_t towers = PropertyOffset("SanctumPlayerController", "mTowersLocked", fields.offsetField);
-    const size_t levels = PropertyOffset("SanctumController", "mLevelsLocked", fields.offsetField);
+    // Campaign progress from the save, which greys out maps; mLevelsLocked is DLC ownership.
+    const size_t levels = PropertyOffset("SanctumMainMenu", "mLevelUnlockedArray", fields.offsetField);
     const size_t chosenGuns = PropertyOffset("SanctumHUDGFxEquipmentSelection", "mWeaponsInt", fields.offsetField);
     const size_t chosenTowers = PropertyOffset("SanctumHUDGFxEquipmentSelection", "mTowersInt", fields.offsetField);
     auto locks = [](char* object, size_t at, const int* counts, int size) {
@@ -492,9 +557,8 @@ void ApplyConfiguration(const Fields& fields, const Config& config, const std::v
     auto choices = [](char* object, size_t at, const int* counts, int count, int slots) {
         if (!at) return;
         Array array = Get<Array>(object, at);
-        if (array.num < slots) return;
         bool used[16] = {};
-        for (int i = 0; i < slots; ++i) {
+        for (int i = 0; i < slots && i < array.num; ++i) {  // some maps have fewer tower slots
             int index = Get<int>(array.data, i * sizeof(int));
             if (index < 0 || index >= count || !counts[index] || used[index]) {
                 index = -1;
@@ -513,8 +577,12 @@ void ApplyConfiguration(const Fields& fields, const Config& config, const std::v
             locks(object, weapons, config.guns, 6);
             locks(object, towers, config.towers, 16);
         }
-        if (type == "SanctumPlayerController" || type == "SanctumMenuController")
-            locks(object, levels, config.maps, 16);
+        if (type == "SanctumMainMenu" && levels) {
+            Array unlocked = Get<Array>(object, levels);
+            if (unlocked.num == 16)
+                for (int level = 0; level < 16; ++level)
+                    Put(reinterpret_cast<char*>(unlocked.data), level * sizeof(int), config.maps[level] ? 1 : 0);
+        }
         if (type == "SanctumHUDGFxEquipmentSelection") {
             choices(object, chosenGuns, config.guns, 6, 3);
             choices(object, chosenTowers, config.towers, 16, 8);
@@ -597,6 +665,10 @@ DWORD WINAPI Probe(void*) {
         g_bridgeRoot = std::wstring(appdata) + L"\\SanctumAP";
     g_submissionsBlocked = BlockSubmissions();
     Log("AP safety gate: %s", g_submissionsBlocked ? "ready" : "FAILED; AP bridge disabled");
+    if (g_submissionsBlocked) {
+        AllowEmptySlots();
+        AllowLockedMaps();
+    }
 
     Fields fields{};
     bool tracking = false, cheats = false;
