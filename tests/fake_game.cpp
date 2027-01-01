@@ -42,7 +42,8 @@ int main(int argc, char** argv) {
                            "mWeaponsLocked", "mTowersLocked", "SanctumMainMenu", "mLevelUnlockedArray",
                            "SanctumHUDGFxEquipmentSelection", "mWeaponsInt", "mTowersInt",
                            "FilledAllSlots", "DisableEQAccept", "Tick", "AwaitingData",
-                           "Login", "SanctumGameInfoNormal"};
+                           "Login", "SanctumGameInfoNormal", "SwfMovie", "SanctumGlobals", "Difficulties",
+                           "Default__SanctumGlobals"};
     constexpr int kKnown = sizeof(known) / sizeof(known[0]);
     for (int i = 0; i < kNames; ++i) {
         strcpy_s(entries[i].text, i < kKnown ? known[i] : "Filler");
@@ -147,6 +148,29 @@ int main(int argc, char** argv) {
     strcpy_s(reinterpret_cast<char*>(scripts[5] + 1), 30, "open SanctumFrontEnd_Blue?x");
     Array login = {scripts[5], 32, 32};
     memcpy(objects[40].values + 36, &login, sizeof(login));
+    // The two spans of the menu movie's ActionScript that the probe rewrites.
+    static const unsigned char setup[] =
+        "\x96\x02\x00\x08\x3c\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x30\x4e\x96\x02\x00\x08\x31\x4e"
+        "\x96\x02\x00\x08\x3d\x4e\x3c\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x30\x4e\x96\x02\x00\x08"
+        "\x31\x4e\x96\x02\x00\x08\x3d\x96\x02\x00\x08\x3e\x96\x02\x00\x08\x3c\x1c\x47\x4f\x96\x02\x00"
+        "\x08\x3c\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x35\x4e\x96\x02\x00\x08\x2c\x4e\x1d\x96\x02"
+        "\x00\x08\x24\x1c\x96\x02\x00\x08\x35\x4e\x96\x02\x00\x08\x2c\x96\x02\x00\x08\x3e\x96\x02\x00"
+        "\x08\x3c\x1c\x47\x4f";
+    static const unsigned char start[] = "\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x33\x4e\x96\x02\x00\x08\x1f\x4e";
+    static unsigned char movie[3000] = "GFX";
+    memcpy(movie + 100, setup, sizeof(setup) - 1);
+    memcpy(movie + 100 + 1317, start, sizeof(start) - 1);
+    set(42, 44, 0, &objects[2]);  // SwfMovie class
+    set(43, 7, 42, &objects[4]);
+    Array raw = {movie, sizeof(movie), sizeof(movie)};
+    memcpy(objects[43].values + 4, &raw, sizeof(raw));
+    static Array difficulties[4] = {{nullptr, 5, 5}, {nullptr, 7, 7}, {nullptr, 5, 5}, {nullptr, 7, 7}};
+    set(44, 45, 0, &objects[2]);  // SanctumGlobals class
+    set(45, 46, 0, &objects[44]);
+    objects[45].propertyOffset = offsetof(Object, values);
+    set(46, 47, 44, &objects[4]);
+    Array names = {difficulties, 4, 4};
+    memcpy(objects[46].values, &names, sizeof(names));
     for (int& value : mapUnlocked) value = 1;  // the save's own campaign progress
     set(kObjects - 3, 35, 32, &objects[4]);
     Array selected[] = {{chosenGuns, 3, 3}, {chosenTowers, 8, 8}};
@@ -223,6 +247,12 @@ int main(int argc, char** argv) {
            scripts[4][15] == 1, "empty loadout slots allowed");
     expect(scripts[5][0] == 0x1f && scripts[5][1] == ' ' && scripts[5][27] == ' ' && scripts[5][28] == 0 &&
            scripts[5][31] == 0x53, "save map lock disabled");
+    expect(movie[104] == 0x6f && movie[100 + 1317 + 3] == 0x06,
+           "difficulty dropdown patched");
+    // The AP slot has one item for its map, which unlocks only Insane.
+    const bool restricted = bridge && !invalidLedger;
+    expect(difficulties[0].num == (restricted ? 0 : 5) && difficulties[1].num == (restricted ? 0 : 7) &&
+           difficulties[2].num == (restricted ? 0 : 5) && difficulties[3].num == 7, "locked difficulty names");
     *wave = 0; *life = 20; *clearTime = 0; step();
     const int balance = bridge && !invalidLedger ? 400 : 300;
     expect(*money == balance && *flags == (bridge && !invalidLedger ? 8u : 0u),

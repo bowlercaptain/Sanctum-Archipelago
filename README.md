@@ -91,8 +91,11 @@ Headless (`--nogui`) clients connect but provide no window.
 
 ### First-playtest limitations
 
-- Select the starting map and **Insane** manually. Additional copies of its
-  access item permit Hard, Normal, then Easy. The client rejects checks on locked
+- The menu's difficulty selector lists only unlocked difficulties: **Insane** at
+  first, then Hard, Normal and Easy with additional copies of a map's access item.
+  The list is shared by all maps, so it shows the most any open map permits, and
+  Survival's difficulty labels can be blank. This has not been checked in the real
+  game yet. The client rejects checks on locked
   maps or too-easy difficulties; native lock arrays are experimental, not complete
   protection against alternate map entry or vanilla menu behavior.
 - The menu offers only Archipelago's maps, regardless of save progress. The mod

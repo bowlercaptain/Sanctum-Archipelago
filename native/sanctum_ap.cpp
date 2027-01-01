@@ -503,9 +503,106 @@ size_t PropertyOffset(const std::string& owner, const std::string& name, size_t 
     return 0;
 }
 
+// The menu's Flash movie builds the campaign difficulty dropdown and sends the selected
+// position as the difficulty. This rewrites two spans of its ActionScript in memory, at
+// unchanged size, so that blank names are dropped and the position is corrected.
+bool g_difficultyMenu;
+
+bool PatchDifficultyMenu() {
+    // Constants: 24 filter, 33 difficultyFilterSP, 1f selectedIndex, 25 modeFilterSP,
+    // 42 selected, 3 length, 6f campaignProvider, 3c tempName (reused as a function name).
+    static const unsigned char setupOld[] =
+        "\x96\x02\x00\x08\x3c\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x30\x4e\x96\x02\x00\x08\x31\x4e"
+        "\x96\x02\x00\x08\x3d\x4e\x3c\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x30\x4e\x96\x02\x00\x08"
+        "\x31\x4e\x96\x02\x00\x08\x3d\x96\x02\x00\x08\x3e\x96\x02\x00\x08\x3c\x1c\x47\x4f\x96\x02\x00"
+        "\x08\x3c\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x35\x4e\x96\x02\x00\x08\x2c\x4e\x1d\x96\x02"
+        "\x00\x08\x24\x1c\x96\x02\x00\x08\x35\x4e\x96\x02\x00\x08\x2c\x96\x02\x00\x08\x3e\x96\x02\x00"
+        "\x08\x3c\x1c\x47\x4f";
+    static const unsigned char setupNew[] =
+        // while (!campaignProvider[0]) campaignProvider.shift();
+        "\x96\x02\x00\x08\x6f\x1c\x96\x03\x00\x00" "0\x00\x4e\x9d\x02\x00\x1a\x00"
+        "\x96\x05\x00\x00" "0\x00\x08\x6f\x1c\x96\x07\x00\x00" "shift\x00\x52\x17\x99\x02\x00\xd4\xff"
+        // tempName = function(ab) { return filter.difficultyFilterSP.selectedIndex +
+        //     !filter.modeFilterSP.selected * ("4" - campaignProvider.length); };
+        "\x96\x02\x00\x08\x3c\x9b\x08\x00\x00\x01\x00" "ab\x00\x3b\x00"
+        "\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x33\x4e\x96\x02\x00\x08\x1f\x4e"
+        "\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x25\x4e\x96\x02\x00\x08\x42\x4e\x12"
+        "\x96\x03\x00\x00" "4\x00\x96\x02\x00\x08\x6f\x1c\x96\x02\x00\x08\x03\x4e\x0b\x0c\x47\x3e\x1d";
+    static const unsigned char startOld[] =  // filter.difficultyFilterSP.selectedIndex
+        "\x96\x02\x00\x08\x24\x1c\x96\x02\x00\x08\x33\x4e\x96\x02\x00\x08\x1f\x4e";
+    static const unsigned char startNew[] =  // tempName()
+        "\x96\x09\x00\x06\x00\x00\x00\x00\x00\x00\x00\x00\x96\x02\x00\x08\x3c\x3d";
+    constexpr size_t setupSize = sizeof(setupOld) - 1, startSize = sizeof(startOld) - 1, startAt = 1317;
+    static_assert(sizeof(setupNew) - 1 == setupSize && sizeof(startNew) - 1 == startSize, "size");
+
+    static char* patched;
+    unsigned char probe[setupSize];
+    if (patched && Read(patched, probe, setupSize) && !memcmp(probe, setupNew, setupSize)) return true;
+    patched = nullptr;
+    for (int i = 0; i < Get<Array>(g_objects).num; ++i) {
+        char* object = ObjectAt(i);
+        if (!object || NameOf(ClassOf(object)) != "SwfMovie") continue;
+        for (size_t at = 0x34; at <= 0x80; at += 4) {
+            Array raw = Get<Array>(object, at);
+            char magic[3];
+            if (raw.num < 2000 || raw.num > 8000000 || raw.max < raw.num || !Read(raw.data, magic, 3) ||
+                memcmp(magic, "GFX", 3)) continue;
+            std::string movie(raw.num, '\0');
+            if (!Read(raw.data, &movie[0], movie.size())) continue;
+            const std::string original(reinterpret_cast<const char*>(setupOld), setupSize);
+            const std::string replaced(reinterpret_cast<const char*>(setupNew), setupSize);
+            size_t found = movie.find(original);
+            if (found == std::string::npos) {
+                found = movie.find(replaced);
+                if (found == std::string::npos) continue;
+                patched = reinterpret_cast<char*>(raw.data) + found;
+                return true;
+            }
+            char* data = reinterpret_cast<char*>(raw.data);
+            if (found + startAt + startSize > movie.size() ||
+                memcmp(movie.data() + found + startAt, startOld, startSize)) continue;
+            if (Write(data + found + startAt, startNew, startSize) && Write(data + found, setupNew, setupSize)) {
+                patched = data + found;
+                Log("Difficulty dropdown patched");
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 struct Config {
     int maps[16], guns[6], towers[16], money, health;
 };
+
+// Blank the names of difficulties no open map has unlocked; the patched menu drops them.
+void LockDifficulties(const Config& config, size_t offsetField) {
+    static char* names;
+    static int lengths[4];
+    if (!names) {
+        const size_t at = PropertyOffset("SanctumGlobals", "Difficulties", offsetField);
+        for (int i = 0; at && i < Get<Array>(g_objects).num; ++i) {
+            char* object = ObjectAt(i);
+            if (!object || NameOf(object) != "Default__SanctumGlobals") continue;
+            Array difficulties = Get<Array>(object, at);
+            if (difficulties.num != 4) break;
+            char* data = reinterpret_cast<char*>(difficulties.data);
+            for (int n = 0; n < 4; ++n) lengths[n] = Get<Array>(data, n * sizeof(Array)).num;
+            if (lengths[0] > 0 && lengths[1] > 0 && lengths[2] > 0 && lengths[3] > 0) names = data;
+            break;
+        }
+        if (!names) return;
+    }
+    int access = 1;
+    for (int count : config.maps)
+        if (count > access) access = count;
+    for (int n = 0; n < 4; ++n) {
+        const int length = n < 4 - access ? 0 : lengths[n];
+        if (Get<int>(names, n * sizeof(Array) + offsetof(Array, num)) != length)
+            Put(names, n * sizeof(Array) + offsetof(Array, num), length);
+    }
+}
+
 std::string Snapshot();
 int g_moneyApplied, g_healthApplied;
 
@@ -597,6 +694,7 @@ void ApplyConfiguration(const Fields& fields, const Config& config, const std::v
             choices(object, chosenTowers, config.towers, 16, 8);
         }
     }
+    if (g_difficultyMenu) LockDifficulties(config, fields.offsetField);
     for (const Run& run : runs) {
         if (run.wave < 0 || run.waves <= 0 || run.ended || run.life <= 0) continue;
         const int money = config.money - g_moneyApplied;
@@ -686,6 +784,7 @@ DWORD WINAPI Probe(void*) {
     std::string previous;
     for (unsigned tick = 0;; ++tick) {
         if (tick % 8 == 0) {
+            if (g_submissionsBlocked) g_difficultyMenu = PatchDifficultyMenu();
             std::string current = Snapshot();
             if (current != previous) {
                 Log("state:%s", current.empty() ? " (none)" : current.c_str());
