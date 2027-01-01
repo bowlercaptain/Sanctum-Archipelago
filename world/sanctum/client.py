@@ -113,7 +113,8 @@ async def main(args):
     ctx.auth = args.name
     ctx.server_task = asyncio.create_task(server_loop(ctx))
     bridge = asyncio.create_task(ctx.bridge_loop())
-    if gui_enabled and not args.nogui:
+    # The base parser only defines --nogui when there is a console, which the Launcher window lacks.
+    if gui_enabled and not getattr(args, "nogui", False):
         ctx.run_gui()
     ctx.run_cli()
     try:
@@ -130,6 +131,6 @@ def launch(*launch_args):
     parser.add_argument("--name")
     parser.add_argument("url", nargs="?", help="archipelago:// connection URL")
     parser.add_argument("--bridge", default=str(Path(os.environ["LOCALAPPDATA"]) / "SanctumAP"))
-    args = handle_url_arg(parser.parse_args(launch_args or None), parser)
+    args = handle_url_arg(parser.parse_args(launch_args), parser)
     Utils.init_logging("SanctumClient", exception_logger="Client")
     asyncio.run(main(args))
