@@ -1,0 +1,76 @@
+# Sanctum 2 (Steam appid 210770): early probing
+
+UE3 (engine 10246), 32-bit. The store page does not list VAC (the first game's does),
+but it has Steam achievements and leaderboards.
+
+## Probe
+
+`probe.cpp` is a **read-only** `dinput8.dll` proxy. `..\build.ps1` builds it into
+`build\sanctum2\dinput8.dll`; with the game closed, copy that into
+`<Sanctum2>\Binaries\Win32\`. Delete it to remove it. Beside the DLL it writes:
+
+- `sanctum2_ap.log`: tracked objects (game info, replication info, controllers,
+  core, progression) and each change to their int, float, byte, bool and array fields.
+- `sanctum2_classes.txt`: every `SG*` class, its superclass and its properties.
+
+The game's own log is `Documents\My Games\Sanctum2\SanctumGame\Logs\Launch.log`. It
+shows map loads and game mode classes, but not waves.
+
+Confirmed on 2027-01-01 at the menu: the probe loads and reads state. Wave, core and
+win/loss reporting still need a played map.
+
+## Observed
+
+- Maps load by `SeamlessTravel` from `Sanctum2_MenuLobby`. The one logged play
+  session was `Facility_04` with game class `SGGameSandbox`.
+- Progress is Steam Cloud `SanctumProgress\Progress`.
+- `SGGameReplicationInfo.mTowerCap` read 15 at the menu.
+
+## Content
+
+From the base and DLC localization files, so it is what the game *names*, not yet
+proof of what can be equipped or how it unlocks.
+
+**Maps**, 8 areas of 4. Base files are `Facility_0N`, `RockyFields_0N`,
+`GiantTrees_0N`, `Swamp_0N`; DLC files are `DLC_0N_N`. The pairing of names to file
+numbers is assumed to follow list order.
+
+| Area | Maps |
+|---|---|
+| 1 Facility | introduction, park, bio lab, the gate |
+| 2 Rocky Fields | construction site, com tower, cliff lodge, outpost |
+| 3 Giant Trees | train station, canopy, roadworks, abandoned lab |
+| 4 Swamp | the depths, the labyrinth, the wilderness, the end |
+| 5 Coastline (DLC1) | cluster, the smasher, jellyfish cove, laser bridge |
+| 6 Brightholme (DLC2) | shortcut, the slums, power relay, sokol |
+| 7 Outskirts (DLC3) | dam, field, bog, last chance |
+| 8 Arc Islands (DLC4) | below arc, arc, radar, the last stand |
+
+**Characters:** Skye, Sweet, SiMo, Haigen; Tsygan (DLC1).
+
+**Weapons (16):** Assault Rifle, SMG, Sniper, REX Launcher, Shotgun, Voltaic Hand
+Cannon, Battle Rifle, ETK-Tesla Prototype, Ballista, Gatling Laser, Circle Saw,
+Nailgun, Drone Launcher, Grenade Launcher, Plasma Rifle, Smatter Band.
+
+**Towers (20):** Cannon, ACP, Lightning, Gatling, Violator, Scatter Laser, Rocket,
+Kairos, Drone, Amp Spire, Focus, AR-Mine Dispenser, Range Spire, Slow Field
+Dispenser, Makeshift Cannon, Rupture Mine Dispenser, Mind Control Spire, Friendship
+Laser, Orbital Strike Relay, Anti-Air.
+
+**Perks (67, some may be unused):** Adrenaline Rush, Corpse Explosion, Slowing
+Presence, Against All Odds, Long Range Specialization, Rymdskor, Steady Grip, Core
+Guardian, Exposure Rounds, Consuming Rage, Marksman, Hip Fire, Unstable Core,
+Penetrator Rounds, Slowing Rounds, Incendiary Rounds, Overcharge, Hollowpoint Rounds,
+Resilient Core, Engineer, Synergy, Shocking Revelation, Targeting System, Phoenix,
+Tactical Juxtaposition, Core-Tower Synergy, Plumber Shoes, Static Discharge, G-2
+Companion, Trickster, Electrical Outburst, Spiked Armor, Fast Hands, Tinkerer,
+Desperate Measures, Parthian Tactics, Collateral Damage, Bloodletter, Thor Module,
+Adaptive Armor, Explosive Exchange, Long Range Superiority, Armor Shredder, Tech
+Junkie, Zeus Module, Frightening Visage, Best Friends Forever, Reinforcements,
+Headache, Overkill, Spray 'N Pray, Biological Warfare, Hydra Blood, Steady Aim, Upper
+Class, Warming Up, Roboticist, The Doctor Is In, Dicey Shootin', Khronos Device, Head
+Start, Radioactive Core, Hold Your Fire, Concussion Rounds, Limiter Removal, Blaze Of
+Glory, Stabilizer.
+
+**Feats of Strength (5):** Hydra Hunter, Hardcore, Impeccable Accuracy, Titan Slayer,
+Beast Tamer.
