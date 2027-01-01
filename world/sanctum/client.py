@@ -35,6 +35,14 @@ class SanctumContext(CommonContext):
         self.last_events = None
         self.goal_sent = False
 
+    def make_gui(self):
+        manager = super().make_gui()
+
+        class SanctumManager(manager):
+            base_title = "Sanctum Archipelago Client"
+
+        return SanctumManager
+
     async def server_auth(self, password_requested=False):
         if password_requested and not self.password:
             await super().server_auth(password_requested)
