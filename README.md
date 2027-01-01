@@ -2,7 +2,19 @@
 
 Early work on an Archipelago mod for Sanctum (Steam appid 91600, UE3, 32-bit).
 
-## Current stage: experimental connected draft
+## Install a release (Windows, Archipelago 0.6.8)
+
+1. With Sanctum closed, copy `dinput8.dll` into `<Sanctum>\Binaries\Win32\`.
+2. Install `sanctum.apworld` (double-click it, or copy it to
+   `<Archipelago>\custom_worlds`).
+3. Put `Sanctum.yaml` in your players folder, set your name, then generate and host.
+4. Start **Sanctum Client** from the Archipelago Launcher and connect, then start
+   the game.
+
+Remove the mod by deleting `dinput8.dll`. Use it in single-player only: the game
+has VAC. The DLL also includes the [testing cheats](#testing-cheats).
+
+## Current stage: experimental
 
 `dinput8.dll` is a proxy that the game loads in place of the system DLL. It forwards
 input calls, reads game memory, and applies AP equipment/map lock arrays and filler
@@ -94,8 +106,8 @@ Headless (`--nogui`) clients connect but provide no window.
 - The menu's difficulty selector lists only unlocked difficulties: **Insane** at
   first, then Hard, Normal and Easy with additional copies of a map's access item.
   The list is shared by all maps, so it shows the most any open map permits, and
-  Survival's difficulty labels can be blank. This has not been checked in the real
-  game yet. The client rejects checks on locked
+  Survival's difficulty labels can be blank. Playtested on 2027-01-01 with
+  Insane-only access; after an extra access item, reopen level select. The client rejects checks on locked
   maps or too-easy difficulties; native lock arrays are experimental, not complete
   protection against alternate map entry or vanilla menu behavior.
 - The menu offers only Archipelago's maps, regardless of save progress. The mod
@@ -120,9 +132,6 @@ Headless (`--nogui`) clients connect but provide no window.
   between the effect and persistence can replay an effect. Ledger failures disable
   the bridge and require investigation; do not delete the ledger to recover.
 - Polling is not an engine event hook and can miss short transitions.
-
-Keep the repository private during the first test. After a vaguely successful
-human test, publish it and tag a release as requested; do not label it stable.
 
 ## Testing cheats
 
