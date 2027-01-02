@@ -15,7 +15,7 @@ Invoke-Cl "/LD `"$root\native\sanctum_ap.cpp`" /Fe:dinput8.dll /link /DEF:`"$roo
 
 # Same DLL name as the first game's, so it gets its own folder.
 New-Item -ItemType Directory -Force "$root\build\sanctum2" | Out-Null
-Invoke-Cl "/LD `"$root\sanctum2\probe.cpp`" /Fo:sanctum2\ /Fe:sanctum2\dinput8.dll /link /DEF:`"$root\sanctum2\dinput8.def`""
+Invoke-Cl "/LD `"$root\sanctum2\sanctum2_ap.cpp`" /Fo:sanctum2\ /Fe:sanctum2\dinput8.dll /link /DEF:`"$root\sanctum2\dinput8.def`""
 
 if ($Test) {
     Invoke-Cl "`"$root\tests\fake_game.cpp`" /Fe:fake_game.exe"

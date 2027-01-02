@@ -1,20 +1,38 @@
-# Sanctum 2 (Steam appid 210770): early probing
+# Sanctum 2 Archipelago (Steam appid 210770): early, untested in a full match
 
-UE3 (engine 10246), 32-bit. The store page does not list VAC (the first game's does),
-but it has Steam achievements and leaderboards.
+## Install
 
-## Probe
+1. Build: `..\build.ps1` for the mod, `python ..\tools\build-world.py` for the APWorld.
+2. With the game closed, copy `build\sanctum2\dinput8.dll` into
+   `<Sanctum2>\Binaries\Win32\`.
+3. Put `release\sanctum2.apworld` in Archipelago's `custom_worlds`.
+4. Copy [Sanctum2.yaml](../Sanctum2.yaml) into `Players`, set your DLC options, then
+   generate and host.
+5. Start **Sanctum 2 Client** from the Archipelago Launcher, connect, then start the game.
 
-`probe.cpp` is a **read-only** `dinput8.dll` proxy. `..\build.ps1` builds it into
-`build\sanctum2\dinput8.dll`; with the game closed, copy that into
-`<Sanctum2>\Binaries\Win32\`. Delete it to remove it. Beside the DLL it writes:
+## What it does
 
-- `sanctum2_ap.log`: tracked objects (game info, replication info, controllers,
-  core, progression) and each change to their int, float, byte, bool and array fields.
-- `sanctum2_classes.txt`: every `SG*` class, its superclass and its properties.
+- **Items:** map access, characters, weapons, towers, perks and resource bonuses.
+- **Checks:** every wave cleared and every map won, in Campaign mode only.
+- **Goals:** win a number of maps, or collect Classified Files and win a goal map.
+- Locked maps and equipment are hidden. All loadout slots are open, and unlocked maps
+  do not require earlier maps to be completed.
+- **Steam achievements are blocked** while the mod is restricting the game, because
+  hidden maps would otherwise count as completed.
+- `/feats` in the client forces Feats of Strength on or off. Forcing more feats than
+  the game has held before is not possible until you select that many in game once.
+
+The mod changes memory only, not save data or game files. It stays in effect while
+`%LOCALAPPDATA%\Sanctum2AP\active.txt` exists, even with the client closed. Delete that
+file, or `dinput8.dll`, to play normally. It logs to `sanctum2_ap.log` beside the DLL.
 
 The game's own log is `Documents\My Games\Sanctum2\SanctumGame\Logs\Launch.log`. It
 shows map loads and game mode classes, but not waves.
+
+## Engine notes
+
+UE3 (engine 10246), 32-bit. The store page does not list VAC (the first game's does),
+but it has Steam achievements and leaderboards.
 
 Confirmed on 2027-01-01 from a lost campaign match on `RockyFields_01`:
 

@@ -1,0 +1,24 @@
+name: Sanctum2Player
+game: Sanctum 2
+requires:
+  version: 0.6.0
+
+Sanctum 2:
+  progression_balancing: 50
+  accessibility: full
+
+  # Only turn on DLCs you own and have installed. Items and maps from a DLC
+  # you do not own can never be reached, which makes the seed unbeatable.
+  dlc_road_to_elysion: false
+  dlc_ruins_of_brightholme: false
+  dlc_the_pursuit: false
+  dlc_the_last_stand: false
+
+  # maps: win a number of maps. goal_map: collect Classified Files, then win one chosen map.
+  goal: maps
+  # 0 means every available map. Numbers above the available count are lowered to it:
+  # 15 without DLC, up to 30 with all four.
+  maps_to_win: 0
+  # Used by the goal_map goal. A map from a DLC that is off is replaced with a random one.
+  goal_map: random
+  classified_files: 5
