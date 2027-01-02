@@ -16,13 +16,26 @@ but it has Steam achievements and leaderboards.
 The game's own log is `Documents\My Games\Sanctum2\SanctumGame\Logs\Launch.log`. It
 shows map loads and game mode classes, but not waves.
 
-Confirmed on 2027-01-01 at the menu: the probe loads and reads state. Wave, core and
-win/loss reporting still need a played map.
+Confirmed on 2027-01-01 from a lost campaign match on `RockyFields_01`:
+
+| Signal | Where |
+|---|---|
+| Map | the world an `SGCore` or `SGGame` is in |
+| Game mode | game class `SGGame` (campaign) or `SGGameSandbox`; `SGProgression.mLastGameMode` 0 or 3 |
+| Wave cleared | `SGGameReplicationInfo.mCurrentWave` goes up as `mCurrentPhase` goes 1 to 0; `mMaxWaves` was 11 |
+| Core health | `SGCore.mLife` (4000 at start) |
+| Loss | `SGGameReplicationInfo.mGameOutcome = 2` when core health reaches 0 |
+| Resources | `SGPlayerReplicationInfo.mResources` |
+| XP | `SGPlayerControllerGame.mUnsavedXP`, added to `SGProgression.mXP` at the end |
+
+Still needed: the value of `mGameOutcome` on a win, and loadout classes.
 
 ## Observed
 
-- Maps load by `SeamlessTravel` from `Sanctum2_MenuLobby`. The one logged play
-  session was `Facility_04` with game class `SGGameSandbox`.
+- The area select screen's game options set the game mode (Campaign, Survival, Easy
+  Mode, Sandbox), session publicity, and Feats of Strength.
+- SiMo's sniper is locked to the character; the second weapon was free to choose.
+- Maps load by `SeamlessTravel` from `Sanctum2_MenuLobby`.
 - Progress is Steam Cloud `SanctumProgress\Progress`.
 - `SGGameReplicationInfo.mTowerCap` read 15 at the menu.
 

@@ -213,20 +213,36 @@ bool FindReflection() {
 
 struct Property {
     std::string name, type;
-    size_t offset;
+    size_t offset, count, size;  // count > 1 for fixed-size arrays
     char* object;
 };
 std::map<char*, std::vector<Property>> g_members;  // class or struct -> own properties
 
+// UProperty's ArrayDim and ElementSize sit together; Vector's floats read 1 and 4.
+size_t FindArrayDim() {
+    for (int i = 0; i < ObjectCount(); ++i) {
+        char* object = ObjectAt(i);
+        if (NameOf(object) != "X" || NameOf(ClassOf(object)) != "FloatProperty" ||
+            NameOf(Get<char*>(object, g_outer)) != "Vector") continue;
+        for (size_t at = 0x30; at + 4 < g_offsetField; at += 4)
+            if (Get<int>(object, at) == 1 && Get<int>(object, at + 4) == 4) return at;
+    }
+    return 0;
+}
+
 void IndexProperties() {
+    static const size_t arrayDim = FindArrayDim();
     g_members.clear();
     for (int i = 0; i < ObjectCount(); ++i) {
         char* object = ObjectAt(i);
         if (!object) continue;
         std::string type = NameOf(ClassOf(object));
         if (type.size() < 8 || type.compare(type.size() - 8, 8, "Property")) continue;
+        const int count = arrayDim ? Get<int>(object, arrayDim) : 1;
         g_members[Get<char*>(object, g_outer)].push_back(
-            {NameOf(object), type, static_cast<size_t>(Get<int>(object, g_offsetField)), object});
+            {NameOf(object), type, static_cast<size_t>(Get<int>(object, g_offsetField)),
+             static_cast<size_t>(count > 0 && count <= 16 ? count : 1),
+             static_cast<size_t>(arrayDim ? Get<int>(object, arrayDim + 4) : 4), object});
     }
 }
 
@@ -244,17 +260,31 @@ struct Field {
     size_t offset;
 };
 
+// Camera and network values that change constantly and say nothing about the game.
+bool IsNoise(const std::string& name) {
+    static const char* prefixes[] = {"mLastPingSent", "CalcView", "mCachedLookAtLocation", "mLastVelocity",
+                                     "mLastRotation", "mLastPathingTime", "mStartedInactiveTime"};
+    for (const char* prefix : prefixes)
+        if (name.compare(0, strlen(prefix), prefix) == 0) return true;
+    return false;
+}
+
 void AddFields(char* owner, const std::string& prefix, size_t base, int depth, std::vector<Field>& fields) {
     for (const Property& property : g_members[owner]) {
-        const std::string name = prefix + property.name;
-        if (property.type == "StructProperty") {
-            if (depth < 2)
-                if (char* inner = StructOf(property))
-                    AddFields(inner, name + ".", base + property.offset, depth + 1, fields);
-        } else if (property.type == "IntProperty" || property.type == "ByteProperty" ||
-                   property.type == "FloatProperty" || property.type == "BoolProperty" ||
-                   property.type == "ArrayProperty") {
-            fields.push_back({name, property.type, base + property.offset});
+        if (IsNoise(property.name)) continue;
+        for (size_t i = 0; i < property.count; ++i) {
+            const std::string name =
+                prefix + property.name + (property.count > 1 ? "[" + std::to_string(i) + "]" : "");
+            const size_t offset = base + property.offset + i * property.size;
+            if (property.type == "StructProperty") {
+                if (depth < 2)
+                    if (char* inner = StructOf(property)) AddFields(inner, name + ".", offset, depth + 1, fields);
+            } else if (property.type == "IntProperty" || property.type == "ByteProperty" ||
+                       property.type == "FloatProperty" || property.type == "BoolProperty" ||
+                       property.type == "ArrayProperty" || property.type == "ClassProperty" ||
+                       property.type == "ObjectProperty") {
+                fields.push_back({name, property.type, offset});
+            }
         }
     }
 }
@@ -262,12 +292,14 @@ void AddFields(char* owner, const std::string& prefix, size_t base, int depth, s
 bool IsGameClass(const std::string& name) { return name.compare(0, 2, "SG") == 0; }
 
 struct ClassInfo {
+    std::string name;
     bool tracked = false;
     std::vector<Field> fields;
 };
 
 ClassInfo Describe(char* cls) {
     ClassInfo info;
+    info.name = NameOf(cls);
     std::vector<char*> chain;
     for (char* at = cls; at && chain.size() < 32; at = Get<char*>(at, g_super)) chain.push_back(at);
     for (char* at : chain) {
@@ -303,21 +335,50 @@ void DumpClasses(const std::wstring& path, const std::vector<char*>& classes) {
     fclose(file);
 }
 
+// The object's name if the pointer is a live object, otherwise empty.
+std::string ObjectName(char* object) {
+    if (!object) return {};
+    const int index = Get<int>(object, g_index);
+    return index >= 0 && index < ObjectCount() && ObjectAt(index) == object ? NameOf(object) : std::string();
+}
+
+std::string Value(const char* object, const Field& field) {
+    if (field.type == "ByteProperty") return std::to_string(Get<unsigned char>(object, field.offset));
+    if (field.type == "IntProperty") return std::to_string(Get<int>(object, field.offset));
+    if (field.type == "ClassProperty" || field.type == "ObjectProperty")
+        return ObjectName(Get<char*>(object, field.offset));
+    if (field.type == "ArrayProperty") {
+        const Array array = Get<Array>(object, field.offset);
+        if (array.num <= 0 || array.num > 100000) return {};
+        std::string text = std::to_string(array.num), items;
+        for (int i = 0; i < array.num && i < 24; ++i) {
+            const std::string name = ObjectName(Get<char*>(array.data + i));
+            if (!name.empty()) items += (items.empty() ? "" : ", ") + name;
+        }
+        return items.empty() ? text : text + " [" + items + "]";
+    }
+    char text[32];
+    if (field.type == "FloatProperty") sprintf_s(text, "%g", Get<float>(object, field.offset));
+    // Neighbouring bools share one word; see the class dump for their order.
+    else sprintf_s(text, "bits 0x%08x", Get<unsigned>(object, field.offset));
+    return text;
+}
+
 // Timers and the like would drown the log.
-constexpr int kFloatLimit = 60, kLimit = 400;
+constexpr int kFloatLimit = 60, kLimit = 2000;
 
 void Watch(const std::wstring& dumpPath) {
     std::map<char*, ClassInfo> classes;
-    std::map<std::pair<char*, std::string>, std::vector<unsigned>> values;
+    std::map<std::pair<char*, std::string>, std::map<std::string, std::string>> values;
     std::map<std::string, int> changes;
     size_t dumped = 0;
 
     for (unsigned tick = 0;; ++tick, Sleep(500)) {
         if (tick % 20 == 0) {
+            classes.clear();  // a class may have been described while still loading
             const std::vector<char*> game = GameClasses();
             if (game.size() != dumped) {  // more packages loaded (DLC, maps)
                 IndexProperties();
-                classes.clear();
                 DumpClasses(dumpPath, game);
                 dumped = game.size();
                 Log("%u game classes; dumped", static_cast<unsigned>(dumped));
@@ -332,46 +393,36 @@ void Watch(const std::wstring& dumpPath) {
             auto found = classes.find(cls);
             if (found == classes.end()) found = classes.emplace(cls, Describe(cls)).first;
             if (!found->second.tracked) continue;
+            const std::string className = NameOf(cls);
+            if (className != found->second.name) {  // the address was reused
+                classes.erase(found);
+                continue;
+            }
             const std::string name = NameOf(object);
             if (name.compare(0, 9, "Default__") == 0) continue;
 
-            const std::string className = NameOf(cls);
             const auto key = std::make_pair(object, className + " " + name + " " +
                                             std::to_string(Get<int>(object, g_name + 4)));
             live.insert(key);
             const bool fresh = !values.count(key);
-            std::vector<unsigned>& previous = values[key];
-            const std::vector<Field>& fields = found->second.fields;
+            std::map<std::string, std::string>& previous = values[key];
             if (fresh) Log("+ %s %s in %s", className.c_str(), name.c_str(), OutermostName(object).c_str());
-            previous.resize(fields.size());
 
-            for (size_t n = 0; n < fields.size(); ++n) {
-                const Field& field = fields[n];
-                unsigned value;
-                if (field.type == "ByteProperty") value = Get<unsigned char>(object, field.offset);
-                else if (field.type == "ArrayProperty") value = static_cast<unsigned>(Get<Array>(object, field.offset).num);
-                else value = Get<unsigned>(object, field.offset);
-                if (!fresh && previous[n] == value) continue;
-                previous[n] = value;
-                if (fresh && !value) continue;
+            for (const Field& field : found->second.fields) {
+                const std::string value = Value(object, field);
+                const auto known = previous.find(field.name);
+                const bool first = known == previous.end();
+                if (!first && known->second == value) continue;
+                previous[field.name] = value;
+                if (first && (value.empty() || value == "0" || value == "bits 0x00000000")) continue;
 
-                if (!fresh) {
+                if (!first) {
                     const int count = ++changes[className + "." + field.name];
                     const int limit = field.type == "FloatProperty" ? kFloatLimit : kLimit;
                     if (count == limit) Log("muting noisy %s.%s", className.c_str(), field.name.c_str());
                     if (count >= limit) continue;
                 }
-                if (field.type == "FloatProperty") {
-                    float number;
-                    memcpy(&number, &value, sizeof(number));
-                    Log("  %s.%s = %g", className.c_str(), field.name.c_str(), number);
-                } else if (field.type == "BoolProperty") {
-                    // Neighbouring bools share one word; see the class dump for their order.
-                    Log("  %s.%s bits = 0x%08x", className.c_str(), field.name.c_str(), value);
-                } else {
-                    Log("  %s.%s%s = %d", className.c_str(), field.name.c_str(),
-                        field.type == "ArrayProperty" ? ".num" : "", static_cast<int>(value));
-                }
+                Log("  %s.%s = %s", className.c_str(), field.name.c_str(), value.empty() ? "None" : value.c_str());
             }
         }
         for (auto it = values.begin(); it != values.end();) {
