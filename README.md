@@ -5,6 +5,14 @@ Early work on an Archipelago mod for Sanctum (Steam appid 91600, UE3, 32-bit).
 ## AI Usage disclosure:
 Yep. The only thing worse than reading other people's code is reading other people's compiled code. Most code and text in this project (not counting this disclosure) was written through Copilot Fusion, various models, guided by a human player/programmer. "Vibe-Coded" PRs are welcome with human attestation of their intention and testing.
 
+## License
+
+[MIT](LICENSE): take whatever is useful. Forks and pull requests are welcome.
+
+This is an unofficial fan mod, not affiliated with or endorsed by Coffee Stain.
+Sanctum and Sanctum 2 are the property of Coffee Stain; the license covers only this
+project's own code and documentation.
+
 ## Install a release
 
 Follow the [setup guide](SETUP.md), which covers both Sanctum and
