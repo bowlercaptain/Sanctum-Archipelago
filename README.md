@@ -2,6 +2,9 @@
 
 Early work on an Archipelago mod for Sanctum (Steam appid 91600, UE3, 32-bit).
 
+## AI Usage disclosure:
+Yep. The only thing worse than reading other people's code is reading other people's compiled code. Most code and text in this project (not counting this disclosure) was written through Copilot Fusion, various models, guided by a human player/programmer. "Vibe-Coded" PRs are welcome with human attestation of their intention and testing.
+
 ## Install a release
 
 Follow the [setup guide](SETUP.md), which covers both Sanctum and
