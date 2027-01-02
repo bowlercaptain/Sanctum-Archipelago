@@ -2,17 +2,10 @@
 
 Early work on an Archipelago mod for Sanctum (Steam appid 91600, UE3, 32-bit).
 
-## Install a release (Windows, Archipelago 0.6.8)
+## Install a release
 
-1. With Sanctum closed, copy `dinput8.dll` into `<Sanctum>\Binaries\Win32\`.
-2. Install `sanctum.apworld` (double-click it, or copy it to
-   `<Archipelago>\custom_worlds`).
-3. Put `Sanctum.yaml` in your players folder, set your name, then generate and host.
-4. Start **Sanctum Client** from the Archipelago Launcher and connect, then start
-   the game.
-
-Remove the mod by deleting `dinput8.dll`. Use it in single-player only: the game
-has VAC.
+Follow the [setup guide](SETUP.md), which covers both Sanctum and
+[Sanctum 2](sanctum2/README.md). Use the mod in single-player only: Sanctum has VAC.
 
 ## Current stage: experimental
 

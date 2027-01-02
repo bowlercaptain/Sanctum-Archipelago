@@ -2,6 +2,8 @@
 
 ## Install
 
+Players: follow the [setup guide](../SETUP.md). From source:
+
 1. Build: `..\build.ps1` for the mod, `python ..\tools\build-world.py` for the APWorld.
 2. With the game closed, copy `build\sanctum2\dinput8.dll` into
    `<Sanctum2>\Binaries\Win32\`.
