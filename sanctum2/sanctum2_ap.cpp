@@ -441,7 +441,8 @@ Scan ScanObjects() {
             const std::string name = NameOf(object);
             if (meta->second == "Class") {
                 if (name.compare(0, 2, "SG") == 0) scan.classes[name] = object;
-            } else if (name == "SetupScene" || name == "GetAllUnlocksUntilLevel" || name == "ClientUnlockAchievement") {
+            } else if (name == "SetupScene" || name == "GetAllUnlocksUntilLevel" || name == "ClientUnlockAchievement" ||
+                       name == "GetCompletionForContinent") {
                 scan.functions[NameOf(OuterOf(object)) + "." + name] = object;
             }
             continue;
@@ -620,6 +621,21 @@ void PatchScript(const Scan& scan, const char* function, const std::vector<unsig
     Apply(function, patch);
 }
 
+// In memory, script object references are 8 bytes even though the game is 32-bit.
+using Code = std::vector<unsigned char>;
+
+Code Local(const Property& property) {
+    Code code(9, 0);
+    memcpy(code.data() + 1, &property.object, 4);
+    return code;
+}
+
+Code Join(std::initializer_list<Code> parts) {
+    Code code;
+    for (const Code& part : parts) code.insert(code.end(), part.begin(), part.end());
+    return code;
+}
+
 // GetAllUnlocksUntilLevel reads its Level parameter once; make that a constant above every rank.
 void PatchLevelCutoff(const Scan& scan) {
     static const char* name = "SGProgression.GetAllUnlocksUntilLevel";
@@ -630,8 +646,36 @@ void PatchLevelCutoff(const Scan& scan) {
     }
     const Property* level = FindProperty(found->second, "Level");
     if (!level) return;
-    std::vector<unsigned char> original(5, 0), patched = {0x1D, 50, 0, 0, 0};
-    memcpy(original.data() + 1, &level->object, 4);
+    // 50 + 0, which is exactly as long as the variable reference it replaces.
+    PatchScript(scan, name, Join({Local(*level), {0x16}}), {0x92, 0x1D, 50, 0, 0, 0, 0x2C, 0, 0x16, 0x16});
+}
+
+// An area with every map hidden would otherwise show 0/0 as its completion.
+void PatchCompletion(const Scan& scan) {
+    static const char* name = "SGUIWidgetWorldMap.GetCompletionForContinent";
+    const auto found = scan.functions.find(name);
+    if (found == scan.functions.end()) {
+        Apply(name, g_patches[name]);
+        return;
+    }
+    const Property* percent = FindProperty(found->second, "Percent");
+    const Property* completed = FindProperty(found->second, "completedMaps");
+    const Property* feats = FindProperty(found->second, "nrOfFoS");
+    const Property* maps = FindProperty(found->second, "nrOfMapsOnContinent");
+    if (!percent || !completed || !feats || !maps) return;
+    const Code p = Local(*percent), c = Local(*completed), f = Local(*feats), m = Local(*maps);
+    const Code half = {0x1E, 0, 0, 0, 0x3F};
+    // Percent = completed / maps * 0.5; Percent += feats / (5 * maps) * 0.5;
+    const Code original = Join({
+        {0x0F}, p, {0xAB, 0xAC, 0x38, 0x3F}, c, {0x38, 0x3F}, m, {0x16}, half, {0x16},
+        {0xB8}, p, {0xAB, 0xAC, 0x38, 0x3F}, f, {0x38, 0x3F, 0x90, 0x2C, 5}, m, {0x16, 0x16}, half, {0x16, 0x16},
+    });
+    // Percent = float(completed * 5 + feats) / (float(Max(maps, 1)) * 10.0);
+    Code patched = Join({
+        {0x0F}, p, {0xAC, 0x38, 0x3F, 0x92, 0x90}, c, {0x2C, 5, 0x16}, f, {0x16},
+        {0xAB, 0x38, 0x3F, 0xFA}, m, {0x26, 0x16}, {0x1E, 0, 0, 0x20, 0x41}, {0x16, 0x16},
+    });
+    patched.resize(original.size(), 0x0B);
     PatchScript(scan, name, original, patched);
 }
 
@@ -761,6 +805,7 @@ void Tick() {
     // Jump past the "previous level completed" checks.
     PatchScript(scan, "SGUIWidgetLevelSelect.SetupScene", {0x07, 0x33, 0x10}, {0x06, 0x33, 0x10});
     PatchScript(scan, "SGUIWidgetWorldMap.SetupScene", {0x07, 0x6A, 0x05}, {0x06, 0x6A, 0x05});
+    PatchCompletion(scan);
     PatchAchievements(scan);
     ForceFeats(scan);
     WatchMatches(scan);
