@@ -1,4 +1,4 @@
-# Sanctum 2 Archipelago (Steam appid 210770): early, untested in a full match
+# Sanctum 2 Archipelago (Steam appid 210770): early playtesting
 
 ## Install
 
@@ -17,6 +17,7 @@
 - **Goals:** win a number of maps, or collect Classified Files and win a goal map.
 - Locked maps and equipment are hidden. All loadout slots are open, and unlocked maps
   do not require earlier maps to be completed.
+- Each character always has their default weapon, shown locked in the first weapon slot.
 - **Steam achievements are blocked** while the mod is restricting the game, because
   hidden maps would otherwise count as completed.
 - `/feats` in the client forces Feats of Strength on or off. Forcing more feats than

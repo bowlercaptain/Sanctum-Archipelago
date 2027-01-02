@@ -442,7 +442,7 @@ Scan ScanObjects() {
             if (meta->second == "Class") {
                 if (name.compare(0, 2, "SG") == 0) scan.classes[name] = object;
             } else if (name == "SetupScene" || name == "GetAllUnlocksUntilLevel" || name == "ClientUnlockAchievement" ||
-                       name == "GetCompletionForContinent") {
+                       name == "GetCompletionForContinent" || name == "SetupWeaponButtons") {
                 scan.functions[NameOf(OuterOf(object)) + "." + name] = object;
             }
             continue;
@@ -470,7 +470,7 @@ Scan ScanObjects() {
 // Every element ever seen in each list, so locked ones can come back.
 std::map<char*, std::vector<char*>> g_lists;
 
-void FilterList(char* address) {
+void FilterList(char* address, bool slots) {
     const Array array = Get<Array>(address);
     if (array.num < 0 || array.num > 1000 || array.max < array.num) return;
     std::vector<char*> current(array.num);
@@ -480,8 +480,12 @@ void FilterList(char* address) {
         if (std::find(all.begin(), all.end(), item) == all.end()) all.push_back(item);
 
     std::vector<char*> wanted;
-    for (char* item : all)
-        if (!g_state.active || g_state.unlocks.count(NameOf(item))) wanted.push_back(item);
+    for (char* item : all) {
+        const std::string name = NameOf(item);
+        // Slots all stay, except the one that lets the character's default weapon be swapped out.
+        const bool allowed = slots ? name != "SGUnlockablePrimaryWeapon" : g_state.unlocks.count(name) != 0;
+        if (!g_state.active || allowed) wanted.push_back(item);
+    }
     const int count = static_cast<int>(wanted.size());
     if (count > array.max || wanted == current) return;
     if (count && !Write(array.data, wanted.data(), count * sizeof(char*))) return;
@@ -496,11 +500,12 @@ void FilterUnlocks(char* owner, const char* propertyName) {
     if (!type) return;
     const Array levels = Get<Array>(owner, outer->offset);
     if (levels.num <= 0 || levels.num > 200) return;
-    for (const char* name : {"Towers", "Weapons", "Perks", "Characters"}) {
+    for (const char* name : {"Towers", "Weapons", "Perks", "Characters", "Slots"}) {
         const Property* list = FindProperty(type, name);
         if (!list) continue;
         for (int level = 0; level < levels.num; ++level)
-            FilterList(reinterpret_cast<char*>(levels.data) + level * inner->size + list->offset);
+            FilterList(reinterpret_cast<char*>(levels.data) + level * inner->size + list->offset,
+                       strcmp(name, "Slots") == 0);
     }
 }
 
@@ -648,6 +653,20 @@ void PatchLevelCutoff(const Scan& scan) {
     if (!level) return;
     // 50 + 0, which is exactly as long as the variable reference it replaces.
     PatchScript(scan, name, Join({Local(*level), {0x16}}), {0x92, 0x1D, 50, 0, 0, 0, 0x2C, 0, 0x16, 0x16});
+}
+
+// The loadout screen only shows the primary weapon as locked below rank 40; apply that at every rank.
+void PatchPrimarySlot(const Scan& scan) {
+    static const char* name = "SGUIWidgetLoadoutScreen.SetupWeaponButtons";
+    const auto found = scan.functions.find(name);
+    if (found == scan.functions.end()) {
+        Apply(name, g_patches[name]);
+        return;
+    }
+    const Property* level = FindProperty(found->second, "CurrentLevel");
+    if (!level) return;
+    PatchScript(scan, name, Join({{0x96}, Local(*level), {0x2C, 40, 0x16}}),
+                Join({{0x96}, Local(*level), {0x2C, 127, 0x16}}));
 }
 
 // An area with every map hidden would otherwise show 0/0 as its completion.
@@ -805,6 +824,7 @@ void Tick() {
     // Jump past the "previous level completed" checks.
     PatchScript(scan, "SGUIWidgetLevelSelect.SetupScene", {0x07, 0x33, 0x10}, {0x06, 0x33, 0x10});
     PatchScript(scan, "SGUIWidgetWorldMap.SetupScene", {0x07, 0x6A, 0x05}, {0x06, 0x6A, 0x05});
+    PatchPrimarySlot(scan);
     PatchCompletion(scan);
     PatchAchievements(scan);
     ForceFeats(scan);
