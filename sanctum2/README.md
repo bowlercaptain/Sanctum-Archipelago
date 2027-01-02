@@ -28,7 +28,18 @@ Confirmed on 2027-01-01 from a lost campaign match on `RockyFields_01`:
 | Resources | `SGPlayerReplicationInfo.mResources` |
 | XP | `SGPlayerControllerGame.mUnsavedXP`, added to `SGProgression.mXP` at the end |
 
-Still needed: the value of `mGameOutcome` on a win, and loadout classes.
+A won campaign match on `Facility_02` (the first non-tutorial map) gave
+`mGameOutcome = 1`. `mMaxWaves` was 6 and `mCurrentWave` last read 5, so the final
+wave is signalled by the outcome, not by the wave counter.
+
+| Loadout signal | Where |
+|---|---|
+| Character | `SGPlayerReplicationInfo.mChosenCharacter` (`SGFamilyInfoSkye`) |
+| Saved weapons, towers, perks | `SGProgression.mCharacterLoadout[0..3]` and `mDLCCharacterLoadout[0]` (`SGWeapon*`, `SGHologramTower*`, `SGPerk*`) |
+| Feats of Strength | `SGProgression.mLastUsedFoS` (`SGFOS*`) |
+
+The in-match `mWeaponClasses`, `mPerkClasses` and `mHologramClasses` are `SGLinkedClass`
+lists, which the probe does not walk yet.
 
 ## Observed
 
