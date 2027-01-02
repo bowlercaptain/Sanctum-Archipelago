@@ -12,7 +12,7 @@ Early work on an Archipelago mod for Sanctum (Steam appid 91600, UE3, 32-bit).
    the game.
 
 Remove the mod by deleting `dinput8.dll`. Use it in single-player only: the game
-has VAC. The DLL also includes the [testing cheats](#testing-cheats).
+has VAC.
 
 ## Current stage: experimental
 
@@ -82,7 +82,7 @@ Headless (`--nogui`) clients connect but provide no window.
 
 ### Validation evidence (2026-12-30)
 
-- Native fake-game cases pass: normal reporting/cheats, AP lock arrays and unique
+- Native fake-game cases pass: normal reporting, AP lock arrays and unique
   loadout slots with empty sentinels, one-time filler across run restarts, and an
   invalid-ledger failure that grants nothing.
 - Six packaged-runtime tests pass, including exact Universal Tracker starting
@@ -133,25 +133,19 @@ Headless (`--nogui`) clients connect but provide no window.
   the bridge and require investigation; do not delete the ledger to recover.
 - Polling is not an engine event hook and can miss short transitions.
 
-## Testing cheats
+## Leaderboard and achievement blocking
 
-In fixed-wave single-player runs:
-
-- **Insert**: add 5000 money. The on-screen total updates at the next game transaction.
-- **Home**: toggle an unbreakable core (health is held very high).
-
-Both set the game's own cheat flag first. The game code gates achievements and saved
-map progression on that flag, but also contains a leaderboard write for flagged
-runs. The mod makes `SanctumPlayerController.ClientWriteLeaderboardStats` and
+Applying a filler item sets the game's own cheat flag on that run. The game code
+gates achievements and saved map progression on that flag, but also contains a
+leaderboard write for flagged runs. The mod makes
+`SanctumPlayerController.ClientWriteLeaderboardStats` and
 `SanctumAchievements.FlushAllStats` no-ops in memory (UnrealScript Return /
 Nothing / EndOfScript). It requires a uniquely identified Script-array offset
-shared by both functions and verifies the written bytes. The native bridge and
-cheats stay disabled if this safety gate fails. Both patches were verified in
-the live retail process on 2026-12-30 (Script offset 0x54), but actual submission
-blocking across a complete run has not been independently network-tested.
-The cheats skip
-runs with no fixed wave count, but this is not a proven multiplayer or leaderboard
-safety boundary. Use them only in single-player.
+shared by both functions and verifies the written bytes. The AP bridge stays
+disabled if this safety gate fails. Both patches were verified in the live retail
+process on 2026-12-30 (Script offset 0x54), but actual submission blocking across a
+complete run has not been independently network-tested. This is not a proven
+multiplayer or leaderboard safety boundary. Use the mod only in single-player.
 
 That menu-only launch exited with a Windows APPCRASH (`c0000028`, StackHash_0197).
 The user reported Alt-Tab, and an automation close was also attempted around the

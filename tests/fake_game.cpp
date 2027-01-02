@@ -237,9 +237,8 @@ int main(int argc, char** argv) {
     *clearTime = 0; step();
     *life = 0; *wave = 2; *clearTime = 90; step();  // lost on final wave
 
-    auto cheat = reinterpret_cast<void(__cdecl*)(int)>(GetProcAddress(probe, "SanctumCheat"));
     auto expect = [](bool ok, const char* what) {
-        if (!ok) { printf("cheat check failed: %s\n", what); exit(1); }
+        if (!ok) { printf("check failed: %s\n", what); exit(1); }
     };
     expect(scripts[0][0] == 0x49 && scripts[0][4] == 0x15 && scripts[0][5] == 0x04 && scripts[0][6] == 0x0b &&
            scripts[1][0] == 0x04 && scripts[1][1] == 0x0b, "stat writers blocked");
@@ -257,13 +256,5 @@ int main(int argc, char** argv) {
     const int balance = bridge && !invalidLedger ? 400 : 300;
     expect(*money == balance && *flags == (bridge && !invalidLedger ? 8u : 0u),
            "filler is not replayed after a restart");
-    cheat(3); step();
-    expect(*money == balance + 5000 && *life == 2000 && *flags == 8, "money, core and flag");
-    *life = 5; step();
-    expect(*life == 2000, "core refills");
-    cheat(2); step();
-    expect(*life == 20, "core off");
-    wave[2] = 0; *flags = 0; cheat(3); step();
-    expect(*money == balance + 5000 && *life == 20 && *flags == 0, "endless refused");
     return 0;
 }

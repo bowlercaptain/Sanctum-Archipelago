@@ -268,8 +268,8 @@ bool FindFields(Fields& fields) {
     return found == 127;
 }
 
-// Money of player slot 0, and the game's own "this run cheated" bit.
-bool FindCheatFields(Fields& fields) {
+// For filler effects: money of player slot 0, and the game's own "this run cheated" bit.
+bool FindFillerFields(Fields& fields) {
     const char* names[] = {"mGameStarted", "mTurbo", "mCheatDetected"};  // adjacent bit flags
     char* flags[3] = {};
     char* money = nullptr;
@@ -302,46 +302,9 @@ bool FindCheatFields(Fields& fields) {
     return false;
 }
 
-constexpr int kMoneyCheat = 1, kCoreCheat = 2, kMoneyAmount = 5000;
-volatile LONG g_requested;
-
-bool KeyPressed(int key) {
-    DWORD process = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &process);
-    return (GetAsyncKeyState(key) & 1) && process == GetCurrentProcessId();
-}
-
 template <typename T>
 bool Put(char* object, size_t offset, T value) {
     return Write(object + offset, &value, sizeof(T));
-}
-
-// Only fixed-wave runs: endless mode (no wave count) posts leaderboard scores.
-void Cheat(const Fields& fields, const std::vector<Run>& runs, int requested, char*& protectedRun) {
-    bool protectedSeen = false;
-    for (const Run& run : runs) {
-        if (run.waves <= 0 || run.life <= 0 || run.ended) continue;
-        const bool protect = run.object == protectedRun;
-        if (!requested && !protect) continue;
-        const std::string map = OutermostName(run.object);
-        const int maxLife = Get<int>(run.object, fields.maxLife);
-        Put(run.object, fields.cheatFlag, Get<unsigned>(run.object, fields.cheatFlag) | fields.cheatMask);
-        if (requested & kMoneyCheat) {
-            int money = Get<int>(run.object, fields.money) + kMoneyAmount;
-            Put(run.object, fields.money, money);
-            Log("CHEAT money +%d (now %d) map=%s", kMoneyAmount, money, map.c_str());
-        }
-        if (requested & kCoreCheat) {
-            protectedRun = protect ? nullptr : run.object;
-            if (protect) Put(run.object, fields.life, maxLife);
-            Log("CHEAT unbreakable core %s map=%s", protect ? "off" : "on", map.c_str());
-        }
-        if (run.object == protectedRun) {
-            protectedSeen = true;
-            if (run.life < maxLife * 50) Put(run.object, fields.life, maxLife * 100);
-        }
-    }
-    if (!protectedSeen) protectedRun = nullptr;
 }
 
 std::vector<Run> ReadRuns(const Fields& fields) {
@@ -751,7 +714,7 @@ DWORD WINAPI Probe(void*) {
     logPath.erase(logPath.find_last_of(L'\\') + 1);
     logPath += L"sanctum_ap.log";
     g_log = _wfsopen(logPath.c_str(), L"w", _SH_DENYNO);
-    Log("probe loaded (cheats: Insert = money, Home = unbreakable core)");
+    Log("probe loaded");
 
     bool ready = false;
     for (int attempt = 1; attempt <= 90 && !ready; ++attempt) {
@@ -778,8 +741,7 @@ DWORD WINAPI Probe(void*) {
     }
 
     Fields fields{};
-    bool tracking = false, cheats = false;
-    char* protectedRun = nullptr;
+    bool tracking = false, fillerReady = false;
     std::vector<Run> runs;
     std::string previous;
     for (unsigned tick = 0;; ++tick) {
@@ -793,32 +755,23 @@ DWORD WINAPI Probe(void*) {
             if (!tracking && (tracking = FindFields(fields)))
                 Log("game fields: wave=0x%zx life=0x%zx waves=0x%zx difficulty=0x%zx clearTime=0x%zx",
                     fields.wave, fields.life, fields.waves, fields.difficulty, fields.clearTime);
-            if (tracking && !cheats && (cheats = FindCheatFields(fields)))
-                Log("cheats ready: money=0x%zx flag=0x%zx mask=0x%x", fields.money, fields.cheatFlag,
+            if (tracking && !fillerReady && (fillerReady = FindFillerFields(fields)))
+                Log("filler ready: money=0x%zx flag=0x%zx mask=0x%x", fields.money, fields.cheatFlag,
                     fields.cheatMask);
         }
-        if (KeyPressed(VK_INSERT)) InterlockedOr(&g_requested, kMoneyCheat);
-        if (KeyPressed(VK_HOME)) InterlockedOr(&g_requested, kCoreCheat);
         if (tracking) {
             Config config{};
             const bool active = g_submissionsBlocked && Configuration(config);
             std::vector<Run> latest = ReadRuns(fields);
             Report(runs, latest);
             runs.swap(latest);
-            const int requested = InterlockedExchange(&g_requested, 0);
-            if (cheats && g_submissionsBlocked) {
-                Cheat(fields, runs, requested, protectedRun);
-                if (active) ApplyConfiguration(fields, config, runs);
-            }
+            if (fillerReady && active) ApplyConfiguration(fields, config, runs);
         }
         Sleep(250);
     }
 }
 
 }  // namespace
-
-// Lets the test trigger what the hotkeys trigger.
-extern "C" void __cdecl SanctumCheat(int which) { InterlockedOr(&g_requested, which); }
 
 extern "C" HRESULT WINAPI DirectInput8Create(HINSTANCE instance, DWORD version, REFIID iid, void** out, IUnknown* outer) {
     using Create = HRESULT(WINAPI*)(HINSTANCE, DWORD, REFIID, void**, IUnknown*);
