@@ -476,8 +476,9 @@ void FilterList(char* address, bool slots) {
     std::vector<char*> current(array.num);
     if (array.num && !Read(array.data, current.data(), array.num * sizeof(char*))) return;
     std::vector<char*>& all = g_lists[address];
-    for (char* item : current)
-        if (std::find(all.begin(), all.end(), item) == all.end()) all.push_back(item);
+    for (char* item : current)  // the two starting weapon slots are identical entries
+        if (std::count(all.begin(), all.end(), item) < std::count(current.begin(), current.end(), item))
+            all.push_back(item);
 
     std::vector<char*> wanted;
     for (char* item : all) {
